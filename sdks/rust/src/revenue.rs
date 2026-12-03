@@ -9,6 +9,7 @@ use serde_json::{json, Map, Value};
 use crate::client::Client;
 use crate::error::Error;
 use crate::event::{Context, Event, TrackedEvent};
+use crate::userdata::UserData;
 
 /// Gelir olayının tek adı; defter yalnız bu olaydan beslenir.
 pub const REVENUE_EVENT_NAME: &str = "feralin_purchase";
@@ -88,6 +89,7 @@ pub struct Revenue {
     session_id: Option<String>,
     occurred_at: Option<SystemTime>,
     context: Option<Context>,
+    user_data: Option<UserData>,
 }
 
 impl Revenue {
@@ -108,6 +110,7 @@ impl Revenue {
             session_id: None,
             occurred_at: None,
             context: None,
+            user_data: None,
         }
     }
 
@@ -165,6 +168,12 @@ impl Revenue {
 
     pub fn context(mut self, value: Context) -> Self {
         self.context = Some(value);
+        self
+    }
+
+    /// `Event::user_data` ile aynıdır.
+    pub fn user_data(mut self, value: UserData) -> Self {
+        self.user_data = Some(value);
         self
     }
 }
@@ -241,6 +250,7 @@ impl Client {
         event.session_id = revenue.session_id;
         event.occurred_at = revenue.occurred_at;
         event.context = revenue.context;
+        event.user_data = revenue.user_data;
         self.track(event)
     }
 }

@@ -57,13 +57,32 @@ bool _isValidDeepLinkPath(String path) =>
 const int _maxValueLength = 256;
 final RegExp _frClickPattern = RegExp(r'^[A-Za-z0-9._~-]{1,256}$');
 
-/// Referrer veya URL'den alınmasına izin verilen tek veri: `fr_click` ve standart `utm_*`.
+/// Google Ads tıklama kimlikleri; ad ve desen toplayıcıdaki reklam ağı eşleştirme kimlikleriyle aynıdır.
+const Set<String> googleClickIdKeys = {'gclid', 'gbraid', 'wbraid'};
+
+/// Install Referrer API'nin tıklama ve kurulum başlangıcı zamanları (saniye, cihaz saati); yalnız Google kimliğiyle birlikte yazılır.
+const String referrerClickTsKey = 'referrer_click_ts';
+const String installBeginTsKey = 'install_begin_ts';
+
+/// Reklam izni yokken atıf olayından düşen Play referrer Google özellikleri: kimlikler ve onlara bağlı zamanlar.
+const Set<String> googleReferrerKeys = {
+  ...googleClickIdKeys,
+  referrerClickTsKey,
+  installBeginTsKey,
+};
+final RegExp _referrerSecondsPattern = RegExp(r'^[1-9][0-9]{0,11}$');
+final RegExp _googleClickIdPattern = RegExp(r'^[A-Za-z0-9._~-]{4,512}$');
+
+/// Referrer veya URL'den alınmasına izin verilen tek veri: `fr_click`, standart `utm_*` ve yalnız Play Install Referrer'dan
+/// Google Ads tıklama kimlikleri (`gclid`, `gbraid`, `wbraid`).
 class AttributionParams {
   const AttributionParams({
     this.frClick,
     this.utm = const {},
     this.deepLinkPath,
     this.source = AttributionSource.playInstallReferrer,
+    this.googleClickIds = const {},
+    this.referrerTimestamps = const {},
   });
 
   static const AttributionParams empty = AttributionParams();
@@ -77,30 +96,55 @@ class AttributionParams {
   /// Yönlendiricinin okunduğu mağaza; olayın `attribution_source` değeri olur.
   final String source;
 
+  /// Google Ads uygulama kampanyasının referrer'a koyduğu tıklama kimlikleri; yalnız Play bağlamında dolar.
+  final Map<String, String> googleClickIds;
+
+  /// Play Install Referrer API'nin `referrer_click_ts` ve `install_begin_ts` değerleri (saniye); yalnız Google kimliği varken yazılır.
+  final Map<String, int> referrerTimestamps;
+
   /// Aynı kanıt, başka kaynak adıyla (ör. AppGallery'den okunan yönlendirici).
   AttributionParams withSource(String source) => AttributionParams(
     frClick: frClick,
     utm: utm,
     deepLinkPath: deepLinkPath,
     source: source,
+    googleClickIds: googleClickIds,
+    referrerTimestamps: referrerTimestamps,
   );
 
-  bool get isEmpty => frClick == null && utm.isEmpty;
+  /// Aynı kanıt, ertelenmiş derin bağlantı yolu olmadan.
+  AttributionParams withoutDeepLinkPath() => AttributionParams(
+    frClick: frClick,
+    utm: utm,
+    source: source,
+    googleClickIds: googleClickIds,
+    referrerTimestamps: referrerTimestamps,
+  );
 
-  /// Play'in tıklama yokken döndürdüğü varsayılan (`organic` / `(not set)`) kanıt sayılmaz.
+  bool get isEmpty => frClick == null && utm.isEmpty && googleClickIds.isEmpty;
+
+  /// Play'in tıklama yokken döndürdüğü varsayılan (`organic` / `(not set)`) kanıt sayılmaz; Google tıklama kimliği kanıttır.
   bool get isPlayOrganicDefault =>
       frClick == null &&
+      googleClickIds.isEmpty &&
       (utm['utm_medium']?.toLowerCase() == 'organic' ||
           utm['utm_source'] == '(not set)');
 
   void writeTo(Map<String, Object?> target) {
     if (frClick != null) target[_frClick] = frClick;
     target.addAll(utm);
+    target.addAll(googleClickIds);
+    if (googleClickIds.isNotEmpty) target.addAll(referrerTimestamps);
   }
 
   /// Sorgu dizgisini izin listesiyle ayrıştırır. Bilinmeyen parametre okunmaz ve saklanmaz.
   /// Bozuk kodlanmış parça yok sayılır; aynı anahtarın ilk değeri geçerlidir.
-  static AttributionParams parseQuery(String? raw) {
+  /// [googleClickIds] yalnız Play Install Referrer için açılır: Google Ads kimliği yalnız Play'in referrer'ında anlamlıdır;
+  /// AppGallery referrer'ında ve derin bağlantı adresinde okunmaz.
+  static AttributionParams parseQuery(
+    String? raw, {
+    bool googleClickIds = false,
+  }) {
     if (raw == null || raw.trim().isEmpty) return empty;
     var text = raw;
     // Bazı kampanya araçları referrer'ın tamamını bir kez daha kodlar.
@@ -110,15 +154,28 @@ class AttributionParams {
     String? frClick;
     String? deepLinkPath;
     final utm = <String, String>{};
+    final google = <String, String>{};
+    final seenGoogle = <String>{};
     for (final pair in text.split('&')) {
       final eq = pair.indexOf('=');
       if (eq <= 0) continue;
       final key = _decode(pair.substring(0, eq));
-      if (key == null ||
-          (key != _frClick && key != _frDeepLink && !_utmKeys.contains(key))) {
+      if (key == null) continue;
+      final isGoogle = googleClickIds && googleClickIdKeys.contains(key);
+      if (key != _frClick &&
+          key != _frDeepLink &&
+          !_utmKeys.contains(key) &&
+          !isGoogle) {
         continue;
       }
       final value = _decode(pair.substring(eq + 1))?.trim() ?? '';
+      if (isGoogle) {
+        // Web SDK ile aynı: aynı anahtarın ilk değeri geçerlidir; boş ya da desene uymayan ilk değer düşer.
+        if (seenGoogle.add(key) && _googleClickIdPattern.hasMatch(value)) {
+          google[key] = value;
+        }
+        continue;
+      }
       if (value.isEmpty) continue;
       if (key == _frClick) {
         if (frClick == null && _frClickPattern.hasMatch(value)) {
@@ -139,11 +196,15 @@ class AttributionParams {
       frClick: frClick,
       utm: utm,
       deepLinkPath: frClick == null ? null : deepLinkPath,
+      googleClickIds: google,
     );
   }
 
-  /// Yerel kanaldan gelen haritayı aynı izin listesinden yeniden geçirir.
-  static AttributionParams fromMap(Map<Object?, Object?> map) {
+  /// Yerel kanaldan gelen haritayı aynı izin listesinden yeniden geçirir; [googleClickIds] yalnız Play okumasında açılır.
+  static AttributionParams fromMap(
+    Map<Object?, Object?> map, {
+    bool googleClickIds = false,
+  }) {
     final query = <String>[];
     map.forEach((key, value) {
       if (key is String && value is String) {
@@ -152,7 +213,25 @@ class AttributionParams {
         );
       }
     });
-    return parseQuery(query.join('&'));
+    final parsed = parseQuery(query.join('&'), googleClickIds: googleClickIds);
+    if (!googleClickIds || parsed.googleClickIds.isEmpty) return parsed;
+    // Yerel katman Install Referrer API zamanlarını rakam dizgisi olarak verir; biçime uymayan ya da sıfır değer yazılmaz.
+    final stamps = <String, int>{};
+    for (final key in const [referrerClickTsKey, installBeginTsKey]) {
+      final value = map[key];
+      if (value is String && _referrerSecondsPattern.hasMatch(value)) {
+        stamps[key] = int.parse(value);
+      }
+    }
+    if (stamps.isEmpty) return parsed;
+    return AttributionParams(
+      frClick: parsed.frClick,
+      utm: parsed.utm,
+      deepLinkPath: parsed.deepLinkPath,
+      source: parsed.source,
+      googleClickIds: parsed.googleClickIds,
+      referrerTimestamps: stamps,
+    );
   }
 
   static String? _decode(String text) {

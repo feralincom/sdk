@@ -18,6 +18,7 @@ import type { RevenueInput } from "./revenue.js";
 import { ERROR_EVENT_NAME, ERROR_ORIGINS, ErrorLimiter, buildErrorProperties } from "./errors.js";
 import type { ErrorOrigin } from "./errors.js";
 import { DEFAULT_STALE_MS, FileQueue } from "./storage.js";
+import { USER_DATA_PROPERTY, hashUserData } from "./user-data.js";
 import type { RecoveredQueue, StoredEvent } from "./storage.js";
 
 export const SDK_NAME = "@feralin/node";
@@ -294,6 +295,11 @@ export class FeralinClient {
       if (!(key in props) && Object.keys(props).length < 100) props[key] = value;
     }
     if (consent.advertising !== true) delete props[ATTRIBUTION_CLICK_PROPERTY];
+    // E-posta/telefon özeti yalnız SDK'nın kendi hesabıdır (çağıranın aynı adla verdiği değer düşer); yalnız reklam izniyle, `fr_` sistem
+    // olayları dışında ve şemanın 100 özellik sınırı içinde eklenir. Düz değer olaya, kuyruğa ve diske girmez.
+    delete props[USER_DATA_PROPERTY];
+    const userData = consent.advertising === true && acceptsGlobalProperties(eventName) ? hashUserData(options?.userData) : null;
+    if (userData && Object.keys(props).length < 100) props[USER_DATA_PROPERTY] = userData;
     // Eşleştirme kodu en sona yazılır; şemanın 100 özellik sınırı aşılmasın diye gerekirse son özellik yer açar.
     const installCode = INSTALL_CODE_SKIP_EVENTS.has(eventName) ? null : this.pendingInstallCode;
     if (installCode) {

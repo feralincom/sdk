@@ -111,6 +111,7 @@ extension FeralinClient {
         if FeralinInstallSource.isSimulator { properties["device_emulator"] = .bool(true) }
         if FeralinInstallSource.isJailbroken { properties["device_rooted"] = .bool(true) }
         if let osVersion = FeralinInstallSource.osVersion { properties["os_version"] = .string(osVersion) }
+        if let osName = FeralinInstallSource.osName { properties["os_name"] = .string(osName) }
         if let adID = FeralinInstallSource.normalizedAdvertisingID(advertisingID) { properties[Wire.advertisingIDProperty] = .string(adID) }
         // Yeniden kurulum (saas-api 0180): anahtar zincirinde kalan önceki kurulum kimliği.
         if let previous = previousInstallIDForFirstOpen() { properties["previous_install_id"] = .string(previous) }

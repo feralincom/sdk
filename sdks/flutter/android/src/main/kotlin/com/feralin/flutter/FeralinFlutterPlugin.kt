@@ -99,6 +99,7 @@ class FeralinFlutterPlugin :
                 "getInstallStore" -> result.success(context?.let(InstallStore::read))
                 // Yalnız evet/hayır döner; `Build` alanları kanala verilmez.
                 "isEmulator" -> result.success(EmulatorCheck.read())
+                "getAdvertisingId" -> readAdvertisingId(result)
                 "readHuaweiInstallReferrer" -> readHuaweiInstallReferrer(result)
                 "readMetaInstallReferrer" -> readMetaInstallReferrer(call.argument<String>("appId"), result)
                 "encryptQueue" -> queueCrypto(call, result) { plain, aad -> queueCipher.encrypt(plain, aad) }
@@ -143,7 +144,10 @@ class FeralinFlutterPlugin :
         return intent.dataString
     }
 
-    /** Parmak izi kaynağı olmaması için model, işletim sistemi sürümü veya donanım bilgisi eklenmez. */
+    /**
+     * Parmak izi kaynağı olmaması için model ve donanım bilgisi eklenmez. İşletim sistemi sürümü (`Build.VERSION.RELEASE`, ör. `14`) yalnız
+     * ilk açılış olayına girer (Dart motoru; Android SDK ile aynı): reklam ağına uygulama olayı (Meta `extinfo`, Snap) bunu ister.
+     */
     private fun appInfo(): Map<String, String?> {
         val app = context ?: return emptyMap()
         var version: String? = null
@@ -160,7 +164,7 @@ class FeralinFlutterPlugin :
         } catch (_: PackageManager.NameNotFoundException) {
             // Kendi paketimiz için beklenmez; alan gönderilmez.
         }
-        return mapOf("version" to version, "build" to build, "timezone" to TimeZone.getDefault().id)
+        return mapOf("version" to version, "build" to build, "timezone" to TimeZone.getDefault().id, "os_version" to Build.VERSION.RELEASE)
     }
 
     /** Sonuç `null`: servis yok veya erişilemedi. Boş harita: servis yanıt verdi ama izin listesinde değer yok. */
@@ -209,7 +213,14 @@ class FeralinFlutterPlugin :
                     // getInstallReferrer IPC olduğu için ana iş parçacığında yapılmaz.
                     InstallReferrerResponse.OK -> background.execute {
                         val params = try {
-                            ReferrerParams.parse(client.installReferrer?.installReferrer)
+                            // Google Ads uygulama kampanyasının gclid/gbraid/wbraid değerleri yalnız Play referrer'ından alınır.
+                            // Tek IPC: dizgi ve zamanlar aynı yanıttan okunur; zamanlar yalnız Google kimliği bulunduysa eklenir.
+                            val details = client.installReferrer
+                            ReferrerParams.withReferrerTimestamps(
+                                ReferrerParams.parse(details?.installReferrer, googleClickIds = true),
+                                details?.referrerClickTimestampSeconds ?: 0L,
+                                details?.installBeginTimestampSeconds ?: 0L,
+                            )
                         } catch (e: Exception) {
                             Log.w(TAG, "referrer okunamadı: ${e.javaClass.simpleName}")
                             null
@@ -243,6 +254,15 @@ class FeralinFlutterPlugin :
                 Log.w(TAG, "huawei referrer okunamadı: ${t.javaClass.simpleName}")
                 null
             }
+            mainHandler.post { result.success(value) }
+        }
+    }
+
+    /** İsteğe bağlı reklam kimliği; Google'ın çağrısı engelleyici olduğu için ana iş parçacığında yapılmaz. Değer loga yazılmaz. */
+    private fun readAdvertisingId(result: MethodChannel.Result) {
+        val app = context ?: return result.success(null)
+        background.execute {
+            val value = AdvertisingId.read(app)
             mainHandler.post { result.success(value) }
         }
     }

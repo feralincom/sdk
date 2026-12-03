@@ -62,6 +62,11 @@ func configure(project_key: String, collect_url: String, options: Dictionary = {
 			core_options["queue_protection"] = opened["protection"]
 		else:
 			push_warning("[Feralin] kuyruk anahtarı alınamadı: kalıcı kuyruk kapalı, olaylar yalnız bellekte tutulur")
+	# İşletim sistemi motorun bildirdiği değerdir; oyun options ile kendi değerini vermediyse buradan okunur.
+	if not core_options.has("os_name"):
+		core_options["os_name"] = OS.get_name().to_lower()
+	if not core_options.has("os_version"):
+		core_options["os_version"] = _os_version()
 	if not core.configure(project_key, collect_url, core_options):
 		push_error("[Feralin] " + core.config_error)
 		return false
@@ -86,9 +91,12 @@ func track(event_name: String, properties: Dictionary = {}, options: Dictionary 
 	return tracked
 
 
-## Varsayılan user_id; boş metin kaldırır. E-posta veya telefon vermeyin.
-func identify(user_id: String) -> void:
-	core.identify(user_id)
+## Varsayılan user_id; boş metin kaldırır. user_id olarak e-posta veya telefon vermeyin.
+## user_data isteğe bağlıdır: {"email": "...", "phone": "+90..."}. Değer cihazda özetlenir (SHA-256) ve atılır; yalnız özet, reklam ölçümü izni
+## açıkken olaylara fr_user_data olarak eklenir. İzin yoksa ya da options["child_directed"] açıksa hiçbir şey üretilmez (izin gelince
+## yeniden çağırın). Telefon ülke koduyla verilmelidir.
+func identify(user_id: String, user_data: Dictionary = {}) -> void:
+	core.identify(user_id, user_data)
 
 
 ## İzni günceller: {"analytics": true, "advertising": false}. Verilmeyen alan false sayılır.
@@ -141,6 +149,22 @@ func group(group_id: String, traits: Dictionary = {}) -> Dictionary:
 
 func set_user_properties(properties: Dictionary) -> Dictionary:
 	return _after(core.set_user_properties(properties))
+
+
+## Push belirtecini bildirir (kaldırma ölçümü, fr_push_token): Android'de FCM kayıt belirteci, iOS'ta APNs cihaz belirtecinin onaltılı yazımı.
+## Belirteci oyunun push eklentisi verir; bu eklenti Firebase ya da APNs kitaplığına bağlanmaz.
+func set_push_token(token: String) -> Dictionary:
+	return _after(core.set_push_token(token))
+
+
+## Push bildirimine dokunarak açılış (fr_push_open): bildirim verisinden yalnız utm_* ve fr_push_id taşınır.
+func track_push_open(data: Dictionary) -> Dictionary:
+	return _after(core.track_push_open(data))
+
+
+## Gelen bildirim Feralin'in kaldırma ölçümü bildirimi mi? true ise oyun iletiyi yok saymalıdır (içeriksizdir).
+func is_uninstall_check(data: Dictionary) -> bool:
+	return FeralinRules.is_uninstall_check(data)
 
 
 ## Oyun olayları (packages/schemas/utp/v1/game-events.md). Verilmeyen isteğe bağlı değer için null verin.
@@ -229,6 +253,16 @@ func _after(tracked: Dictionary) -> Dictionary:
 
 func _android() -> Object:
 	return Engine.get_singleton("FeralinAndroid") if OS.get_name() == "Android" and Engine.has_singleton("FeralinAndroid") else null
+
+
+## İşletim sistemi sürümü. Android'de OS.get_version() sürümü değil SDK düzeyini ve derleme numarasını verir (Godot belgesi); bu
+## yüzden yalnız yerel eklentinin Build.VERSION.RELEASE değeri kullanılır, eklenti yoksa sürüm bildirilmez. Öteki platformlarda
+## OS.get_version() işletim sistemi sürümüdür (iOS ve macOS: büyük.küçük.yama; Windows: büyük.küçük.derleme); boş dönebilir.
+func _os_version() -> String:
+	if OS.get_name() == "Android":
+		var android := _android()
+		return str(android.osVersion()) if android != null and android.has_method("osVersion") else ""
+	return OS.get_version()
 
 
 func _ios() -> Object:

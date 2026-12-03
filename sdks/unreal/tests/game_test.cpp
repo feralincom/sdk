@@ -395,6 +395,42 @@ static void test_errors_and_session(const std::string& base) {
   CHECK_THAT(str(queued_events(*t)[0].find("session_id")) == t->session_id());
 }
 
+// İlk açılış kurulumun işletim sistemini ve sürümünü taşır (motorun bildirdiği değerler); kurala uymayan değer eklenmez.
+static void test_first_open_os(const std::string& base) {
+  CHECK_THAT(g::os_name_ok("android") && g::os_name_ok("ps5") && g::os_name_ok("xbox_series"));
+  CHECK_THAT(!g::os_name_ok("") && !g::os_name_ok("Android") && !g::os_name_ok("5ps") && !g::os_name_ok("i os") && !g::os_name_ok(std::string(33, 'a')));
+  CHECK_THAT(g::os_version_ok("14") && g::os_version_ok("17.4.1") && g::os_version_ok("10.0.19045.1.256.64bit"));
+  CHECK_THAT(!g::os_version_ok("") && !g::os_version_ok("v14") && !g::os_version_ok("14;drop") && !g::os_version_ok(std::string(33, '1')));
+  Fixture f;
+  f.dir = fresh_dir(base, "os");
+  g::Options options;
+  options.os_name = "android";
+  options.os_version = "14";
+  auto c = f.client(true, options);
+  c->start_attribution([](std::function<void(bool, const std::string&)> done) { done(false, ""); });
+  // Reklam izni olmadan da eklenir: atıf kanıtı ya da kişisel veri değildir.
+  c->set_consent(consent(true, false));
+  c->track("purchase", Value());
+  auto events = queued_events(*c);
+  CHECK_THAT(events.size() == 2 && str(events[0].find("event_name")) == "app_first_open" && str(events[0].find("platform")) == "unreal");
+  const Value& first = *events[0].find("properties");
+  CHECK_THAT(str(first.find("os_name")) == "android" && str(first.find("os_version")) == "14");
+  // Yalnız ilk açılışta: sonraki olaya eklenmez.
+  const Value* later = events[1].find("properties");
+  CHECK_THAT(later == nullptr || (later->find("os_name") == nullptr && later->find("os_version") == nullptr));
+  // Geçersiz sürüm eklenmez, geçerli ad eklenir.
+  Fixture bad;
+  bad.dir = fresh_dir(base, "os_bad");
+  g::Options bad_options;
+  bad_options.os_name = "xsx";
+  bad_options.os_version = "<script>";
+  auto b = bad.client(true, bad_options);
+  b->start_attribution([](std::function<void(bool, const std::string&)> done) { done(false, ""); });
+  b->set_consent(consent(true, true));
+  const Value& bad_props = *queued_events(*b)[0].find("properties");
+  CHECK_THAT(str(bad_props.find("os_name")) == "xsx" && bad_props.find("os_version") == nullptr);
+}
+
 static void test_attribution(const std::string& base) {
   Fixture f;
   f.dir = fresh_dir(base, "attr");
@@ -412,6 +448,8 @@ static void test_attribution(const std::string& base) {
   const Value& props = *events[0].find("properties");
   CHECK_THAT(str(props.find("attribution_source")) == "play_install_referrer" && str(props.find("fr_click")) == "clk_abc" && str(props.find("utm_source")) == "google");
   CHECK_THAT(props.find("evil") == nullptr && props.find("fr_dl") == nullptr);
+  // İşletim sistemi verilmediyse (çekirdeği motor katmanı olmadan kullanan kod) alan eklenmez.
+  CHECK_THAT(props.find("os_name") == nullptr && props.find("os_version") == nullptr);
   CHECK_THAT(c->consume_deferred_deep_link() == "/promo/1" && c->consume_deferred_deep_link().empty());
   // İkinci açılışta referrer yeniden okunmaz, ilk açılış tekrarlanmaz.
   auto again = f.client();
@@ -444,6 +482,59 @@ static void test_attribution(const std::string& base) {
   e->start_attribution([](std::function<void(bool, const std::string&)> done) { done(true, "utm_source=google-play&utm_medium=organic"); });
   e->set_consent(consent(true, true));
   CHECK_THAT(str(queued_events(*e)[0].find("properties")->find("attribution_source")) == "none");
+  // Google Ads uygulama kampanyası: Play referrer'ındaki gclid/gbraid/wbraid ilk açılışa gider; organik görünümlü UTM ile de kanıttır.
+  Fixture fg;
+  fg.dir = fresh_dir(base, "attr_google");
+  auto gc = fg.client();
+  gc->start_attribution([](std::function<void(bool, const std::string&)> done) {
+    done(true, "gclid=Cj0KCQiA_abc-1&utm_source=(not%20set)&utm_medium=organic&gbraid=0AAAAA_gb&wbraid=x&gclid=ikinci_1");
+  });
+  gc->set_consent(consent(true, true));
+  const Value& gp = *queued_events(*gc)[0].find("properties");
+  CHECK_THAT(str(gp.find("attribution_source")) == "play_install_referrer" && str(gp.find("gclid")) == "Cj0KCQiA_abc-1" && str(gp.find("gbraid")) == "0AAAAA_gb");
+  CHECK_THAT(gp.find("wbraid") == nullptr && gp.find("fr_click") == nullptr);
+  // İzin sonradan gelirse kimlik follow-up olayında taşınır; izinsiz ilk açılışta yoktur.
+  Fixture fl;
+  fl.dir = fresh_dir(base, "attr_google_late");
+  auto gl = fl.client();
+  gl->start_attribution([](std::function<void(bool, const std::string&)> done) { done(true, "gclid=Cj0K_sonra_1"); });
+  gl->set_consent(consent(true, false));
+  CHECK_THAT(queued_events(*gl)[0].find("properties")->find("gclid") == nullptr);
+  gl->set_consent(consent(true, true));
+  bool google_followup = false;
+  for (const Value& ev : queued_events(*gl)) {
+    if (str(ev.find("event_name")) == "deep_link_opened") google_followup = ev.find("properties")->find("consent_followup") != nullptr && str(ev.find("properties")->find("gclid")) == "Cj0K_sonra_1";
+  }
+  CHECK_THAT(google_followup);
+  // Reklam izni sonradan geri çekilirse kuyrukta bekleyen ilk açılış kanıtsız kalır (Android ve Flutter ile aynı kural); diskteki kuyruk da.
+  Fixture fw;
+  fw.dir = fresh_dir(base, "attr_google_withdraw");
+  auto gw = fw.client();
+  gw->start_attribution([](std::function<void(bool, const std::string&)> done) { done(true, "fr_click=c_gizli_1&gclid=Cj0K_gizli_2&utm_source=google"); });
+  gw->set_consent(consent(true, true));
+  gw->set_consent(consent(true, false));
+  const auto withdrawn = queued_events(*gw);
+  CHECK_THAT(withdrawn.size() == 1 && str(withdrawn[0].find("event_name")) == "app_first_open");
+  const Value& wp = *withdrawn[0].find("properties");
+  CHECK_THAT(wp.find("fr_click") == nullptr && wp.find("gclid") == nullptr && wp.find("utm_source") == nullptr && str(wp.find("attribution_source")) == "none");
+  CHECK_THAT(!withdrawn[0].find("consent")->find("advertising")->as_bool() && withdrawn[0].find("schema_version")->is_integer());
+  auto reopened = fw.client();
+  reopened->set_consent(consent(true, false));
+  bool disk_clean = true;
+  for (const Value& ev : queued_events(*reopened)) {
+    std::string text;
+    feralin::wire::append_json(text, ev);
+    if (text.find("Cj0K_gizli_2") != std::string::npos || text.find("c_gizli_1") != std::string::npos) disk_clean = false;
+  }
+  CHECK_THAT(disk_clean);
+  CHECK_THAT(!g::without_attribution("{\"event_name\":\"deep_link_opened\",\"properties\":{\"consent_followup\":true}}", feralin::wire::Consent{}).has_value());
+  CHECK_THAT(*g::without_attribution("{\"event_name\":\"level_up\",\"properties\":{\"gclid\":\"uygulamanin\"}}", feralin::wire::Consent{}) == "{\"event_name\":\"level_up\",\"properties\":{\"gclid\":\"uygulamanin\"}}");
+  // Ayrıştırıcı: ilk değer geçerli; boş, kısa ve uzun değer düşer; varsayılan ayrıştırıcı ve derin bağlantı adresi okumaz.
+  const auto gq = g::parse_attribution_query("gclid=&gclid=ikinci_deger&wbraid=WB-1.2_3~&gbraid=" + std::string(513, 'b'), true);
+  CHECK_THAT(gq.google_click_ids.size() == 1 && gq.google_click_ids[0].first == "wbraid" && gq.google_click_ids[0].second == "WB-1.2_3~");
+  CHECK_THAT(g::parse_attribution_query("gclid=gizli_1234").empty());
+  CHECK_THAT(g::parse_deep_link("https://a.example/x?gclid=gizli_1234")->params.empty());
+  CHECK_THAT(g::parse_attribution_query("gbraid=" + std::string(512, 'b'), true).google_click_ids.size() == 1);
   // Derin bağlantı: yalnız http(s); sorgudan yalnız fr_click, utm_*; ham URL saklanmaz; karardan önce gelen bekletilir.
   Fixture f4;
   f4.dir = fresh_dir(base, "attr4");
@@ -574,10 +665,11 @@ int main(int argc, char** argv) {
   test_contracts(dir);
   test_errors_and_session(dir);
   test_attribution(dir);
+  test_first_open_os(dir);
   test_bind_install(dir);
   test_install_code(dir);
   std::error_code ec;
-  for (const char* name : {"persist", "edge", "limit", "contracts", "errors", "errors2", "session", "attr", "attr2", "attr3", "attr4", "bind", "install"}) std::filesystem::remove_all(dir + "/tmp_" + name, ec);
+  for (const char* name : {"persist", "edge", "limit", "contracts", "errors", "errors2", "session", "attr", "attr2", "attr3", "attr4", "attr_google", "attr_google_late", "bind", "install", "os", "os_bad"}) std::filesystem::remove_all(dir + "/tmp_" + name, ec);
   std::printf("game_test: %d denetim, %d kaldı\n", g_checks, g_failures);
   return g_failures == 0 ? 0 : 1;
 }

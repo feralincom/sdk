@@ -2,6 +2,7 @@ import CryptoKit
 import Flutter
 import Foundation
 import Security
+import UIKit
 #if canImport(AdServices)
 import AdServices
 #endif
@@ -32,6 +33,11 @@ public class FeralinFlutterPlugin: NSObject, FlutterPlugin {
                 let token = Self.adServicesToken()
                 DispatchQueue.main.async { result(token) }
             }
+            return
+        }
+        if call.method == "getOsVersion" {
+            // İşletim sistemi sürümü (ör. `17.4.1`); yalnız ilk açılış olayına girer (Dart motoru). Cihaz kimliği ya da model değildir.
+            result(UIDevice.current.systemVersion)
             return
         }
         guard call.method == "encryptQueue" || call.method == "decryptQueue" else {

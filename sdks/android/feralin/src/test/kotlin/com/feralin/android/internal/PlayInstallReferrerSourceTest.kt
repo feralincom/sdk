@@ -14,6 +14,8 @@ class PlayInstallReferrerSourceTest {
         private val code: Int?,
         private val referrer: String? = null,
         private val disconnect: Boolean = false,
+        private val clickSeconds: Long = 0L,
+        private val installBeginSeconds: Long = 0L,
     ) : ReferrerConnection {
         var ended = false
         override fun start(onSetupFinished: (Int) -> Unit, onDisconnected: () -> Unit) {
@@ -21,6 +23,8 @@ class PlayInstallReferrerSourceTest {
             code?.let(onSetupFinished)
         }
         override fun referrer(): String? = referrer
+        override fun clickTimestampSeconds(): Long = clickSeconds
+        override fun installBeginTimestampSeconds(): Long = installBeginSeconds
         override fun end() { ended = true }
     }
 
@@ -44,8 +48,35 @@ class PlayInstallReferrerSourceTest {
         val (params, opened) = read(connection)
         assertEquals("c1", params!!.frClick)
         assertTrue(params.utm.isEmpty())
+        assertTrue("4 karakterden kısa gclid düşer", params.googleClickIds.isEmpty())
         assertEquals(1, opened)
         assertTrue(connection.ended)
+    }
+
+    @Test
+    fun googleAdsReferrerindekiTiklamaKimlikleriOkunur() {
+        val referrer = "gclid=Cj0KCQiA_x-1.~&utm_source=google&utm_medium=cpc&gbraid=0AAAAAbc&wbraid=CkQK&gclid=ikinci"
+        val (params, _) = read(FakeConnection(InstallReferrerResponse.OK, referrer))
+        assertEquals(mapOf("gclid" to "Cj0KCQiA_x-1.~", "gbraid" to "0AAAAAbc", "wbraid" to "CkQK"), params!!.googleClickIds)
+        assertEquals(AttributionSource.PLAY_INSTALL_REFERRER, params.source)
+    }
+
+    @Test
+    fun googleKimligiVarsaInstallReferrerZamanlariEklenir() {
+        val (params, _) = read(FakeConnection(InstallReferrerResponse.OK, "gclid=Cj0KCQiA_x-1", clickSeconds = 1_762_160_000L, installBeginSeconds = 1_762_160_100L))
+        val target = mutableMapOf<String, Any?>()
+        params!!.writeTo(target)
+        assertEquals(1_762_160_000L, target["referrer_click_ts"])
+        assertEquals(1_762_160_100L, target["install_begin_ts"])
+        // Bilinmeyen zaman (0) yazılmaz; Google kimliği yoksa zaman hiç okunmaz ve yazılmaz.
+        val (unknown, _) = read(FakeConnection(InstallReferrerResponse.OK, "gclid=Cj0KCQiA_x-1", clickSeconds = 0L, installBeginSeconds = 1_762_160_100L))
+        val partial = mutableMapOf<String, Any?>()
+        unknown!!.writeTo(partial)
+        assertTrue(!partial.containsKey("referrer_click_ts") && partial["install_begin_ts"] == 1_762_160_100L)
+        val (plain, _) = read(FakeConnection(InstallReferrerResponse.OK, "fr_click=c1", clickSeconds = 1_762_160_000L))
+        val none = mutableMapOf<String, Any?>()
+        plain!!.writeTo(none)
+        assertTrue(!none.containsKey("referrer_click_ts") && !none.containsKey("install_begin_ts"))
     }
 
     @Test

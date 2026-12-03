@@ -8,14 +8,15 @@ use crate::capture::ErrorLimiter;
 use crate::error::{DeliveryError, Error};
 use crate::event::{
     idempotency_key_for, validate_event_name, validate_identifier, validate_properties, Consent, Event, FlushResult, TrackedEvent,
-    ATTRIBUTION_CLICK_PROPERTY,
+    ATTRIBUTION_CLICK_PROPERTY, MAX_PROPERTIES, SYSTEM_EVENT_PREFIX,
 };
 use crate::time::{epoch_millis, format_time};
 use crate::transport::{Transport, UreqTransport};
 use crate::ulid::UlidGenerator;
+use crate::userdata::{hash_user_data, USER_DATA_PROPERTY};
 
 pub const SDK_NAME: &str = "feralin-rust";
-pub const SDK_VERSION: &str = "0.1.0";
+pub const SDK_VERSION: &str = "0.2.0";
 pub const PLATFORM: &str = "rust";
 pub const SCHEMA_VERSION: u32 = 1;
 pub const MAX_BATCH_SIZE: usize = 500;
@@ -280,6 +281,14 @@ impl Client {
         // fr_click yalnız açık reklam ölçümü izniyle gönderilir.
         if !consent.advertising {
             properties.remove(ATTRIBUTION_CLICK_PROPERTY);
+        }
+        // E-posta/telefon özeti yalnız SDK'nın kendi hesabıdır: çağıranın aynı adla verdiği değer düşer.
+        properties.remove(USER_DATA_PROPERTY);
+        // Özet yalnız reklam izniyle, fr_ sistem olayları dışında ve şemanın özellik sınırı içinde eklenir; düz değer olaya girmez.
+        if consent.advertising && !event.name.starts_with(SYSTEM_EVENT_PREFIX) && properties.len() < MAX_PROPERTIES {
+            if let Some(hashed) = event.user_data.as_ref().and_then(hash_user_data) {
+                properties.insert(USER_DATA_PROPERTY.to_string(), Value::Object(hashed));
+            }
         }
         let user_id = validate_identifier(event.user_id, "user_id")?.or(default_user);
         let anonymous_id = validate_identifier(event.anonymous_id, "anonymous_id")?;

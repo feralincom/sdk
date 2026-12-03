@@ -18,7 +18,7 @@ use Throwable;
 final class Client
 {
     public const SDK_NAME = 'feralin-php';
-    public const SDK_VERSION = '0.1.0';
+    public const SDK_VERSION = '0.2.0';
 
     private const MAX_BATCH_EVENTS = 500;
     // Toplayıcı gövdeyi 1 MiB ile sınırlar; zarf için pay bırakılır.
@@ -282,7 +282,9 @@ final class Client
      *   occurredAtMs?: int,
      *   context?: array<string, mixed>,
      *   consent?: Consent,
-     * } $options
+     *   userData?: array{email?: string, phone?: string},
+     * } $options userData reklam ağı eşleşmesi içindir (telefon ülke koduyla, `+90…`) ve yalnız consent.advertising === true iken
+     *   kullanılır: değer bu süreçte SHA-256 ile özetlenir, olaya yalnız özet (`fr_user_data`) girer.
      * @return array<string, mixed>|null Tel üzerindeki olay.
      */
     public function track(string $eventName, array $properties = [], array $options = []): ?array
@@ -335,6 +337,15 @@ final class Client
                 if (!array_key_exists($key, $props) && count($props) < EventRules::MAX_PROPERTIES) {
                     $props[$key] = $value;
                 }
+            }
+        }
+        // E-posta/telefon özeti yalnız SDK'nın kendi hesabıdır (çağıranın aynı adla verdiği değer düşer); yalnız reklam izniyle, `fr_`
+        // sistem olayları dışında ve şemanın 100 özellik sınırı içinde eklenir. Sınıf yalnız userData verilince yüklenir.
+        unset($props[EventRules::USER_DATA_PROPERTY]);
+        if (isset($options['userData']) && $consent->advertising === true && !str_starts_with($eventName, ProfileRules::SYSTEM_EVENT_PREFIX)) {
+            $userData = UserDataHash::hash($options['userData']);
+            if ($userData !== null && count($props) < EventRules::MAX_PROPERTIES) {
+                $props[EventRules::USER_DATA_PROPERTY] = $userData;
             }
         }
 

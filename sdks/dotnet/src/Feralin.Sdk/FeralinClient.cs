@@ -16,7 +16,7 @@ public sealed class FeralinClient : IAsyncDisposable, IDisposable
     /// <summary>Olaylardaki <c>sdk.name</c> değeri.</summary>
     public const string SdkName = "feralin-dotnet";
     /// <summary>Olaylardaki <c>sdk.version</c> değeri.</summary>
-    public const string SdkVersion = "0.1.0";
+    public const string SdkVersion = "0.2.0";
 
     private const int MaxBatchEvents = 500;
     // Toplayıcı gövdeyi 1 MiB ile sınırlar; zarf için pay bırakılır.
@@ -368,6 +368,8 @@ public sealed class FeralinClient : IAsyncDisposable, IDisposable
         {
             props.Remove(EventRules.ClickProperty);
         }
+        // E-posta/telefon özeti yalnız SDK'nın kendi hesabıdır: çağıranın aynı adla verdiği değer düşer.
+        props.Remove(UserDataRules.Property);
 
         // Eşleştirme kodu yalnız ilk olaya eklenir; özellik sınırı kodu dışarıda bırakmasın diye en sona yazılır. Kod burada alınır,
         // olay kuyruğa giremezse geri konur.
@@ -375,6 +377,12 @@ public sealed class FeralinClient : IAsyncDisposable, IDisposable
         if (installCode is not null)
         {
             props[EventRules.InstallCodeProperty] = installCode;
+        }
+        // Özet yalnız reklam izniyle, fr_ sistem olayları dışında ve şemanın özellik sınırı içinde eklenir; düz değer olaya girmez.
+        if (consent.Advertising == true && !ProfileRules.IsSystemEvent(eventName) && props.Count < EventRules.MaxProperties
+            && UserDataRules.Digest(options?.UserData) is { } hashed)
+        {
+            props[UserDataRules.Property] = hashed;
         }
 
         var now = _now();

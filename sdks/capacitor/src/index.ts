@@ -6,7 +6,7 @@ import { createFeralin } from "./core.js";
 import type { NativeFeralin } from "./definitions.js";
 
 const native = registerPlugin<NativeFeralin>("Feralin", {
-  web: () => import("./web-native.js").then((module) => module.createWebNative(() => import("@feralin/web"))),
+  web: () => import("./web-native.js").then((module) => module.createWebNative(() => import("@feralin/web"), () => import("@feralin/web/user-data"))),
 });
 
 export const Feralin = createFeralin(native);

@@ -167,6 +167,28 @@ public enum FeralinInstallSource {
         #endif
     }
 
+    /// İşletim sistemi adı (`ios`, `macos`, `tvos`, `watchos`, `visionos`); derleme hedefinden bilinir, cihazdan veri okunmaz. iPadOS'ta
+    /// çalışan uygulama iOS uygulamasıdır (`ios`); Mac Catalyst uygulaması macOS'ta çalışır (`macos`). Apple dışı platformda (Linux'ta
+    /// derleme ve test) nil döner. İlk açılışa `os_name` olarak eklenir: sarmalayıcı SDK'larda (`platform` alanı sarmalayıcının adını
+    /// taşır) sunucu, reklam ağına gidecek uygulama olayının işletim sistemini buradan okur. Cihaz kimliği değildir.
+    public static var osName: String? {
+        #if targetEnvironment(macCatalyst)
+        return "macos"
+        #elseif os(iOS)
+        return "ios"
+        #elseif os(visionOS)
+        return "visionos"
+        #elseif os(tvOS)
+        return "tvos"
+        #elseif os(watchOS)
+        return "watchos"
+        #elseif os(macOS)
+        return "macos"
+        #else
+        return nil
+        #endif
+    }
+
     /// Reklam kimliğini küçük harfli UUID biçimine getirir; UUID değilse ya da tamamı sıfırsa (izleme izni yokken Apple'ın verdiği değer) nil.
     public static func normalizedAdvertisingID(_ value: String?) -> String? {
         guard let value, let uuid = UUID(uuidString: value.trimmingCharacters(in: .whitespacesAndNewlines)) else { return nil }

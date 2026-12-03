@@ -11,7 +11,7 @@
 
 use std::time::Duration;
 
-use feralin::{Client, Config, Consent, Event, FlushResult};
+use feralin::{Client, Config, Consent, Event, FlushResult, UserData};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use tauri::plugin::{Builder, TauriPlugin};
@@ -107,6 +107,7 @@ fn track(
     user_id: Option<String>,
     anonymous_id: Option<String>,
     session_id: Option<String>,
+    user_data: Option<Value>,
 ) -> Result<Option<String>, String> {
     let mut event = Event::new(name);
     if let Some(properties) = properties {
@@ -120,6 +121,10 @@ fn track(
     }
     if let Some(value) = session_id {
         event = event.session_id(value);
+    }
+    if let Some(value) = user_data {
+        // Düz değer yalnız çekirdeğe verilir, orada özetlenir.
+        event = event.user_data(UserData::from_json(&value));
     }
     let tracked = state.client.track(event).map_err(|error| error.to_string())?;
     Ok(tracked.map(|event| event.event_id))

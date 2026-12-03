@@ -288,21 +288,23 @@ inline std::optional<Value> iap_initiated_properties(const std::string& product_
   return g.props;
 }
 
-// ---------------------------------------------------------------- atıf: fr_click, utm_* ve derin bağlantı
+// ---------------------------------------------------------------- atıf: fr_click, utm_*, Google tıklama kimlikleri ve derin bağlantı
 
 struct AttributionParams {
   std::string fr_click;
   std::vector<std::pair<std::string, std::string>> utm;
   std::string deep_link_path;
+  // Google Ads uygulama kampanyasının Play referrer'ına koyduğu gclid/gbraid/wbraid; yalnız Play bağlamında dolar, loglanmaz.
+  std::vector<std::pair<std::string, std::string>> google_click_ids;
 
-  bool empty() const { return fr_click.empty() && utm.empty(); }
+  bool empty() const { return fr_click.empty() && utm.empty() && google_click_ids.empty(); }
   const std::string* utm_value(const std::string& key) const {
     for (const auto& pair : utm) if (pair.first == key) return &pair.second;
     return nullptr;
   }
-  // Play'in tıklama yokken döndürdüğü varsayılan (organic / (not set)) kanıt sayılmaz.
+  // Play'in tıklama yokken döndürdüğü varsayılan (organic / (not set)) kanıt sayılmaz; Google tıklama kimliği kanıttır.
   bool play_organic_default() const {
-    if (!fr_click.empty()) return false;
+    if (!fr_click.empty() || !google_click_ids.empty()) return false;
     const std::string* medium = utm_value("utm_medium");
     const std::string* source = utm_value("utm_source");
     if (medium != nullptr) {
@@ -315,6 +317,7 @@ struct AttributionParams {
   void write_to(Value& target) const {
     if (!fr_click.empty()) target.set("fr_click", fr_click);
     for (const auto& pair : utm) target.set(pair.first, pair.second);
+    for (const auto& pair : google_click_ids) target.set(pair.first, pair.second);
   }
 };
 
@@ -341,6 +344,12 @@ inline bool percent_decode(const std::string& text, std::string& out) {
 
 inline bool fr_click_valid(const std::string& v) {
   if (v.empty() || v.size() > 256) return false;
+  return std::all_of(v.begin(), v.end(), [](char c) { return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '.' || c == '_' || c == '~' || c == '-'; });
+}
+
+// Google Ads tıklama kimliği deseni (toplayıcıdaki reklam ağı eşleştirme kimlikleriyle aynı): ^[A-Za-z0-9._~-]{4,512}$.
+inline bool google_click_id_valid(const std::string& v) {
+  if (v.size() < 4 || v.size() > 512) return false;
   return std::all_of(v.begin(), v.end(), [](char c) { return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '.' || c == '_' || c == '~' || c == '-'; });
 }
 
@@ -373,7 +382,43 @@ inline bool valid_deep_link_path(const std::string& path) {
   return true;
 }
 
-inline AttributionParams parse_attribution_query(const std::string& raw) {
+// Reklam ölçümü izni kalktığında bekleyen olayı kanıtsız hale getirir (Android EventJson.withoutAttribution, Flutter withoutAttribution ile
+// aynı kural). İlk açılış ve bağlantı açılışı sayılmaya devam eder: fr_click, UTM, Google tıklama kimlikleri ve first_open_at silinir,
+// attribution_source "none" olur, izin bloğu verilen karara çekilir. Kanıt taşıyan follow-up olayı ve çözülemeyen gövde nullopt döner
+// (atılır). Öteki olaylardan yalnız fr_click düşer.
+inline std::optional<std::string> without_attribution(const std::string& payload, const w::Consent& consent) {
+  Value root;
+  if (!w::parse_json(payload, root) || !root.is_object()) return std::nullopt;
+  const Value* found = root.find("properties");
+  Value props = found != nullptr && found->is_object() ? *found : Value::make_object();
+  const Value* followup = props.find("consent_followup");
+  if (followup != nullptr && followup->type() == Value::Type::boolean && followup->as_bool()) return std::nullopt;
+  const Value* name = root.find("event_name");
+  const bool attribution_event = name != nullptr && name->is_string() && (name->as_string() == "app_first_open" || name->as_string() == "deep_link_opened");
+  if (!attribution_event && props.find("fr_click") == nullptr) return payload;
+  props.erase("fr_click");
+  if (attribution_event) {
+    for (const char* key : {"utm_source", "utm_medium", "utm_campaign", "utm_term", "utm_content", "gclid", "gbraid", "wbraid", "first_open_at"}) props.erase(key);
+    if (props.find("attribution_source") != nullptr) props.set("attribution_source", Value("none"));
+    Value block = Value::make_object();
+    block.set("analytics", Value(consent.analytics));
+    block.set("advertising", Value(consent.advertising));
+    block.set("personalization", Value(consent.personalization));
+    block.set("session_replay", Value(consent.session_replay));
+    root.set("consent", block);
+  }
+  if (found != nullptr) {
+    if (props.size() == 0) root.erase("properties");
+    else root.set("properties", props);
+  }
+  std::string out;
+  if (!w::append_json(out, root)) return std::nullopt;
+  return out;
+}
+
+// google_click_ids yalnız Play Install Referrer için açılır: Google Ads kimliği yalnız Play'in referrer'ında anlamlıdır, derin bağlantı
+// adresinde okunmaz. Aynı anahtarın ilk değeri geçerlidir.
+inline AttributionParams parse_attribution_query(const std::string& raw, bool google_click_ids = false) {
   AttributionParams result;
   std::string text = raw;
   const auto not_blank = [](const std::string& s) { return s.find_first_not_of(" \t\r\n") != std::string::npos; };
@@ -384,6 +429,8 @@ inline AttributionParams parse_attribution_query(const std::string& raw) {
     if (percent_decode(text, decoded)) text = decoded;
   }
   static const std::set<std::string> utm_keys = {"utm_source", "utm_medium", "utm_campaign", "utm_term", "utm_content"};
+  static const std::set<std::string> google_keys = {"gclid", "gbraid", "wbraid"};
+  std::set<std::string> seen_google;
   std::string deep_link;
   std::size_t start = 0;
   while (start <= text.size()) {
@@ -395,6 +442,17 @@ inline AttributionParams parse_attribution_query(const std::string& raw) {
     if (eq == std::string::npos || eq == 0) continue;
     std::string key;
     if (!percent_decode(pair.substr(0, eq), key)) continue;
+    if (google_click_ids && google_keys.count(key) != 0) {
+      // Web SDK ile aynı: aynı anahtarın ilk değeri geçerlidir; bozuk, boş ya da desene uymayan ilk değer düşer.
+      if (!seen_google.insert(key).second) continue;
+      std::string value;
+      if (!percent_decode(pair.substr(eq + 1), value)) continue;
+      const std::size_t b = value.find_first_not_of(" \t\r\n");
+      if (b == std::string::npos) continue;
+      value = value.substr(b, value.find_last_not_of(" \t\r\n") - b + 1);
+      if (google_click_id_valid(value)) result.google_click_ids.emplace_back(key, value);
+      continue;
+    }
     if (key != "fr_click" && key != "fr_dl" && utm_keys.count(key) == 0) continue;
     std::string value;
     if (!percent_decode(pair.substr(eq + 1), value)) continue;
@@ -558,7 +616,29 @@ struct Options {
   std::function<TrackingStatus()> tracking_status;  // iOS ATT; yoksa reklam izni tek başına yeter
   std::string queue_protection;  // android_keystore | ios_keychain | local_file | none
   std::string install_code;      // panelin verdiği kurulum eşleştirme kodu; geçersizse yok sayılır
+  // Kurulumun işletim sistemi (android, ios, windows, macos, linux, konsol adı…) ve sürümü: motorun bildirdiği değerler. İlk açılış
+  // olayına os_name ve os_version olarak eklenir; `platform` değeri (unreal) işletim sistemini söylemez ve sunucu reklam ağına
+  // uygulama olayını yalnız Android ve iOS kurulumundan gönderir. Kurala uymayan değer eklenmez. Cihaz kimliği değildir.
+  std::string os_name;
+  std::string os_version;
 };
+
+// Sunucudaki denetimle aynı: ad küçük harf, rakam ve alt çizgi (en çok 32); sürüm rakamla başlar (en çok 32).
+inline bool os_name_ok(const std::string& name) {
+  if (name.empty() || name.size() > 32 || name[0] < 'a' || name[0] > 'z') return false;
+  for (const char c : name) {
+    if (!((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_')) return false;
+  }
+  return true;
+}
+
+inline bool os_version_ok(const std::string& version) {
+  if (version.empty() || version.size() > 32 || version[0] < '0' || version[0] > '9') return false;
+  for (const char c : version) {
+    if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '.' || c == '_' || c == ' ' || c == '-')) return false;
+  }
+  return true;
+}
 
 constexpr const char* kMarkerFirstOpen = "first_open_event_id";
 constexpr const char* kMarkerFirstOpenAt = "first_open_at_ms";
@@ -622,8 +702,27 @@ class Client {
       install_id_.clear();
     } else {
       load_persisted();
+      if (!effective_advertising()) strip_queued_attribution();
     }
     on_consent_applied();
+  }
+
+  // Reklam izni geri çekildiyse ya da verilmediyse bekleyen olay kanıt taşımaz (Android ve Flutter ile aynı kural): kuyruktaki ve yeniden
+  // denenecek ilk açılış ve bağlantı açılışından fr_click, UTM ve Google tıklama kimlikleri silinir, izin bloğu güncel karara çekilir; yalnız
+  // kanıt taşıyan follow-up olayı atılır. İlk açılış işareti yazılmış olduğu için olay silinmez. Disk kuyruğu aynı sırayla yeniden yazılır.
+  void strip_queued_attribution() {
+    const w::Consent consent = effective_consent(consent_);
+    std::vector<w::QueuedEvent> kept;
+    std::vector<std::string> removed;
+    if (!core_.rewrite_queued([&consent](const std::string& json) { return without_attribution(json, consent); }, kept, removed)) return;
+    if (!removed.empty()) {
+      const std::set<std::string> gone(removed.begin(), removed.end());
+      order_.erase(std::remove_if(order_.begin(), order_.end(), [&gone](const std::string& id) { return gone.count(id) != 0; }), order_.end());
+    }
+    if (store_) {
+      store_->clear();
+      for (const w::QueuedEvent& item : kept) store_->add(crypto::StoredEvent{item.id, item.json});
+    }
   }
 
   // ------------------------------------------------------------ olay üretimi
@@ -1020,7 +1119,8 @@ class Client {
     }
     const bool advertising = effective_advertising();
     std::optional<AttributionParams> referrer;
-    if (advertising && raw != nullptr) referrer = parse_attribution_query(*raw);
+    // Google Ads tıklama kimlikleri (gclid, gbraid, wbraid) yalnız Play referrer'ından okunur.
+    if (advertising && raw != nullptr) referrer = parse_attribution_query(*raw, true);
     Value props = Value::make_object();
     if (advertising && referrer && !referrer->empty() && !referrer->play_organic_default()) {
       props.set("attribution_source", "play_install_referrer");
@@ -1031,6 +1131,9 @@ class Client {
     } else {
       props.set("attribution_source", "none");
     }
+    // İşletim sistemi ve sürümü kişisel veri ya da atıf kanıtı değildir: reklam izninden bağımsız eklenir.
+    if (os_name_ok(options_.os_name)) props.set("os_name", options_.os_name);
+    if (os_version_ok(options_.os_version)) props.set("os_version", options_.os_version);
     const TrackResult tracked = track_with_page("app_first_open", props, at, std::string());
     if (!tracked.produced) {
       first_open_started_ = false;
@@ -1048,7 +1151,7 @@ class Client {
   void complete_follow_up(const std::string* raw) {
     follow_up_started_ = false;
     if (!consent_.analytics || !effective_advertising()) return;
-    const AttributionParams referrer = raw == nullptr ? AttributionParams() : parse_attribution_query(*raw);
+    const AttributionParams referrer = raw == nullptr ? AttributionParams() : parse_attribution_query(*raw, true);
     if (referrer.empty() || referrer.play_organic_default()) {
       store_->put_marker(kMarkerReferrerChecked, "1");
       return;

@@ -192,6 +192,25 @@ final class IntegrityTests: XCTestCase {
         #endif
     }
 
+    /// İşletim sistemi adı derleme hedefinden gelir ve ilk açılışa `os_name` olarak eklenir. Linux'ta (Apple işletim sistemi değil)
+    /// ad bildirilmez ve olaya alan eklenmez; Apple hedeflerindeki değerler yalnız Mac'te derlenip sınanabilir.
+    func testFirstOpenReportsOperatingSystemName() async throws {
+        let transport = FakeTransport()
+        let client = try makeClient(transport: transport, consent: Consent(analytics: true), platform: "react_native")
+        try await client.trackFirstOpen()
+        _ = try await client.flush()
+        let properties = try transport.events(0)[0]["properties"] as? [String: Any]
+        #if os(iOS) && !targetEnvironment(macCatalyst)
+        XCTAssertEqual(FeralinInstallSource.osName, "ios")
+        #elseif os(macOS) || targetEnvironment(macCatalyst)
+        XCTAssertEqual(FeralinInstallSource.osName, "macos")
+        #elseif !canImport(Darwin)
+        XCTAssertNil(FeralinInstallSource.osName)
+        #endif
+        XCTAssertEqual(properties?["os_name"] as? String, FeralinInstallSource.osName)
+        XCTAssertEqual(properties?["os_version"] as? String, FeralinInstallSource.osVersion)
+    }
+
     func testJailbreakHeuristic() {
         XCTAssertTrue(FeralinInstallSource.looksJailbroken { $0 == "/var/jb" })
         XCTAssertFalse(FeralinInstallSource.looksJailbroken { _ in false })

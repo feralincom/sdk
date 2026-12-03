@@ -20,7 +20,7 @@ Packagist yerine yerel kaynaktan kurmak isterseniz Composer iki paketi yerel pat
 # Symfony uygulamanızın dizininde (DEPO: deponun yolu)
 composer config repositories.feralin-php '{"type": "path", "url": "DEPO/sdks/php", "options": {"symlink": false}}'
 composer config repositories.feralin-symfony '{"type": "path", "url": "DEPO/sdks/php-symfony", "options": {"symlink": false}}'
-composer require feralin/feralin-php:0.1.0 feralin/feralin-symfony:0.1.0
+composer require feralin/feralin-php:0.2.0 feralin/feralin-symfony:0.1.1
 ```
 
 Geliştirme ve testler:

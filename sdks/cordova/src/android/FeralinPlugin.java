@@ -12,8 +12,10 @@ import com.feralin.android.FlushResult;
 import com.feralin.android.PurchaseType;
 import com.feralin.android.Receipt;
 import com.feralin.android.RevenueInput;
+import com.feralin.android.SdkWrapper;
 import com.feralin.android.ShortLinkOpen;
 import com.feralin.android.SigningKey;
+import com.feralin.android.UserData;
 
 import org.apache.cordova.CallbackContext;
 import org.apache.cordova.CordovaPlugin;
@@ -35,11 +37,13 @@ import kotlin.Unit;
  * Cordova köprüsü: davranışın tamamı {@code com.feralin.android.Feralin} çekirdeğindedir (sdks/android). Hata JS'e reddedilmiş sonuç
  * olarak geçmez; her eylem güvenli varsayılanla sonuçlanır. Logcat'e yalnız hata türü yazılır, yapılandırma ya da özellik değeri yazılmaz.
  *
- * Çekirdek sarmalayıcı platformu ({@code SdkWrapper}) bugün yalnız {@code react_native} kabul ettiği için olaylar {@code platform=android},
- * {@code sdk=feralin-android} ile gider; ayrı Cordova platform değeri toplayıcı şemasına eklenince sarmalayıcı burada verilir.
+ * Olaylar {@code platform=cordova}, {@code sdk=cordova-plugin-feralin} ile gider ({@code SdkWrapper}); işletim sistemini çekirdek ilk
+ * açılışta {@code os_name=android} ile bildirir.
  */
 public class FeralinPlugin extends CordovaPlugin {
     private static final String TAG = "FeralinCordova";
+    private static final String WRAPPER_NAME = "cordova-plugin-feralin";
+    private static final String WRAPPER_PLATFORM = "cordova";
     private static final String SHORT_LINK_HOST_DEFAULT = "fera.fly";
 
     @Override
@@ -61,10 +65,14 @@ public class FeralinPlugin extends CordovaPlugin {
                 case "screen":
                     sendString(callback, Feralin.screen(args.getString(0), mapFrom(args.optJSONObject(1))));
                     return true;
-                case "identify":
-                    Feralin.identify(args.getString(0));
+                case "identify": {
+                    // Düz e-posta/telefon yalnız çekirdeğe geçer; özet orada, reklam ölçümü izniyle üretilir. Loglanmaz ve saklanmaz.
+                    JSONObject data = args.optJSONObject(1);
+                    if (data == null) Feralin.identify(args.getString(0));
+                    else Feralin.identify(args.getString(0), new UserData(stringOf(data, "email"), stringOf(data, "phone")));
                     sendBoolean(callback, true);
                     return true;
+                }
                 case "reset":
                     Feralin.reset();
                     sendBoolean(callback, true);
@@ -121,6 +129,9 @@ public class FeralinPlugin extends CordovaPlugin {
                     return true;
                 case "setPushToken":
                     sendString(callback, Feralin.setPushToken(args.getString(0)));
+                    return true;
+                case "trackPushOpen":
+                    sendString(callback, Feralin.trackPushOpen(stringsFrom(args.optJSONObject(0))));
                     return true;
                 case "installIdentifier":
                     Feralin.installIdentifier(id -> {
@@ -197,7 +208,7 @@ public class FeralinPlugin extends CordovaPlugin {
                 map.optLong("sessionTimeoutMs", 30L * 60L * 1_000L),
                 map.optBoolean("autoCaptureDeepLinks", true),
                 map.optBoolean("debug", false),
-                null,
+                wrapperFrom(map),
                 optStringOrNull(map, "installCode"),
                 optStringOrNull(map, "metaAppId"),
                 signingKey,
@@ -205,6 +216,11 @@ public class FeralinPlugin extends CordovaPlugin {
                 consentMaxAgeDays,
                 map.optBoolean("collectAdvertisingId", false),
                 hosts);
+    }
+
+    /** Sarmalayıcı kimliği: ad ve sürüm JS katmanından gelir; uygulama platformu değiştiremez. */
+    static SdkWrapper wrapperFrom(JSONObject map) {
+        return new SdkWrapper(map.optString("sdkName", WRAPPER_NAME), map.optString("sdkVersion", "0.0.0-dev"), WRAPPER_PLATFORM);
     }
 
     /** {@code analytics} yoksa izin bilinmiyor sayılır; öteki alanlar verilmediyse {@code null} kalır. */
@@ -247,6 +263,24 @@ public class FeralinPlugin extends CordovaPlugin {
     }
 
     /** JSON nesnesini çekirdeğin beklediği haritaya çevirir; tam sayılar Integer/Long, kesirli sayılar Double kalır. */
+    private static String stringOf(JSONObject json, String key) {
+        Object value = json.opt(key);
+        return value instanceof String ? (String) value : null;
+    }
+
+    /** Bildirim verisi: çekirdek yalnız dizgi değerleri okur (kapalı anahtar listesi çekirdektedir). */
+    private static Map<String, String> stringsFrom(JSONObject json) {
+        Map<String, String> out = new LinkedHashMap<>();
+        if (json == null) return out;
+        Iterator<String> keys = json.keys();
+        while (keys.hasNext()) {
+            String key = keys.next();
+            String value = stringOf(json, key);
+            if (value != null) out.put(key, value);
+        }
+        return out;
+    }
+
     static Map<String, Object> mapFrom(JSONObject json) {
         if (json == null) return null;
         Map<String, Object> out = new LinkedHashMap<>();

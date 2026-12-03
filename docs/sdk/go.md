@@ -10,7 +10,7 @@
 |---|---|
 | Dil | Go |
 | Paket | `github.com/feralincom/sdk/sdks/go` |
-| Sürüm | 0.1.0 |
+| Sürüm | 0.2.0 |
 | Yaşam döngüsü | INSTALL_VERIFIED |
 | Kaynak dizin | `sdks/go` |
 | Registry | Go modules: **PUBLISHED** (sonraki adım: yeni sürümde yeni etiket (sdks/go/vX.Y.Z); etiket taşınmaz ve silinmez (sum.golang.org kalıcı saklar)) |
@@ -69,6 +69,14 @@ client.ClearGlobalProperties()
 ```
 
 ```go
+client.Track(ctx, feralin.Event{
+    Name:     "sign_up",
+    UserID:   "user_42",
+    UserData: feralin.UserData{Email: email, Phone: "+905551112233"},
+})
+```
+
+```go
 client, _ := feralin.NewClient(key, url, feralin.WithAppVersion("2.4.0"), feralin.WithErrorSampleRate(1))
 if err := charge(ctx); err != nil {
     client.CaptureError(ctx, err, feralin.ErrorOptions{Identity: who}) // varsayılan origin "handled"
@@ -88,7 +96,7 @@ defer func() {
 | event | SUPPORTED (yayınsız) |
 | batch | PARTIAL (bellek içi kuyruk, kalıcı değil) |
 | consent | SUPPORTED (yayınsız; istemci düzeyinde) |
-| identity | SUPPORTED (yayınsız; Identify ve olay başına kimlik, Group → fr_group, SetUserProperties → fr_user_properties, SetGlobalProperties/ClearGlobalProperties eşzamanlı güvenli; istemcide anahtar, değer ve kişisel veri süzgeci; toplayıcı yalnız projenin izin listesindeki anahtarları saklar ve ClickHouse kimlik projeksiyonuna yazar; birim, race testli ve gerçek collect e2e ile sınandı) |
+| identity | SUPPORTED (yayınsız; Identify ve olay başına kimlik, açık izinli e-posta/telefon özeti (fr_user_data; yalnız reklam ölçümü izniyle, düz değer kuyruğa girmez; Web ve Node ile ortak vektörler) 0.2.0 adayında ve yalnız birim testli, Group → fr_group, SetUserProperties → fr_user_properties, SetGlobalProperties/ClearGlobalProperties eşzamanlı güvenli; istemcide anahtar, değer ve kişisel veri süzgeci; toplayıcı yalnız projenin izin listesindeki anahtarları saklar ve ClickHouse kimlik projeksiyonuna yazar; birim, race testli ve gerçek collect e2e ile sınandı) |
 | attribution | N/A |
 | deeplink | N/A |
 | revenue | PARTIAL (trackRevenue → feralin_purchase istemci beyanı; verified yalnız sunucuda, makbuz doğrulayıcı BLOCKED_EXTERNAL) |
@@ -102,7 +110,7 @@ defer func() {
 |---|---|---|
 | source | PASS |  |
 | build | PASS |  |
-| test | PASS |  |
+| test | PASS | 3 Aralık 2026: go vet temiz, go test 44 test, 0 hata (Windows); ortak e-posta/telefon vektörleri dahil. |
 | registry | PASS | Git etiketi sdks/go/v0.1.0 yayında (herkese açık depo commit 84b5c99, açıklamalı etiket (18 Kasım 2026, site sahibinin onayı)). Kurulum: go get github.com/feralincom/sdk/sdks/go@v0.1.0. verify-git-install.mjs --remote: GEÇTİ (go get + go build). |
 | clean_install | PASS | 18 Kasım 2026: FERALIN_E2E_FROM_REGISTRY=1 scripts/sdk-e2e/run.mjs go: modül herkese açık etiketten indirildi (go: downloading github.com/feralincom/sdk/sdks/go v0.1.0; replace yok), tüketici bütün senaryoları geçti, outbox 9 satır, ClickHouse 5 olay tam bir kez, izinsiz 2 olay yok. |
 | event_receipt | PASS | scripts/sdk-e2e/run.mjs go: 202, outbox satırı, izinsiz red, 401, idempotency. |

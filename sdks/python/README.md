@@ -8,8 +8,8 @@ bağımlılık yok. Python ≥ 3.10, tür ipuçları ve `py.typed` ile.
 
 | Konu | Durum |
 |---|---|
-| Kod: `Client`, `track`, `identify`, `set_consent`, `flush`, `close`, `status` | `TESTING` — gerçek yerel `http.server` ile 28 `unittest` testi geçti |
-| Yayın: `pip install feralin` | **Yayında (19 Kasım 2026): `feralin==0.1.0` PyPI'de.** |
+| Kod: `Client`, `track`, `identify`, `set_consent`, `flush`, `close`, `status` | `TESTING` — gerçek yerel `http.server` ile 54 `unittest` testi geçti (3 Aralık 2026) |
+| Yayın: `pip install feralin` | **Yayında (19 Kasım 2026): `feralin==0.1.0` PyPI'de.** Bu kaynak `0.2.0` yayın adayıdır, henüz yayımlanmadı |
 | Gerçek `collect` ile uçtan uca | Bu ortamda yalnız sahte sunucu; live-dev'de `examples/basic.py` ile `202` kanıtı alınmalı |
 | İmzalı server event (`verified`), OTel tracing, async istemci | Yok — F3/F5 (`verified` alanı istemciden **asla** gönderilmez; `track_revenue` `feralin_purchase` istemci beyanı üretir, doğrulama sunucuda) |
 
@@ -21,7 +21,7 @@ Yayın öncesi monorepo içinden:
 pip install -e sdks/python          # veya: PYTHONPATH=sdks/python/src
 ```
 
-Yayın sonrası (henüz çalışmaz): `pip install feralin`.
+PyPI'deki yayımlı sürüm: `pip install feralin`.
 
 ## Kullanım
 
@@ -66,6 +66,16 @@ client.group("acme-team", {"plan": "team"}, user_id="user_42")  # fr_group; geç
 client.clear_global_properties()
 ```
 
+### E-posta ve telefon özeti (reklam ağı eşleşmesi)
+
+```python
+from feralin import UserData
+
+client.track("sign_up", user_id="user_42", user_data=UserData(email=email, phone="+905551112233"))
+```
+
+Değer bu süreçte normalize edilir, SHA-256 ile özetlenir ve atılır: kuyruğa, loga ve ağa düz değer yazılmaz. Özet yalnız `consent.advertising` doğruyken üretilir ve olaya `fr_user_data` olarak eklenir (`em`, gmail için `em_google`, E.164 `ph`, `+`suz `ph_digits`). İzin yoksa, `fr_` sistem olaylarında ya da olayda 100 özellik varsa eklenmez; çağıranın verdiği `fr_user_data` özelliği düşer. `track_revenue` da `user_data` alır. Telefonu ülke koduyla (`+90…`) verin. Kurallar Web ve Node SDK ile aynıdır (ortak vektörler `packages/sdk-web/test/user-data-vectors.json`). Toplayıcı özeti olay deposuna yazmaz. `feralin` 0.2.0 adayında; 0.1.0'da yoktur.
+
 ### Hata yakalama (`fr_error`)
 
 ```python
@@ -83,7 +93,7 @@ Kurallar bütün SDK'larda ve toplayıcıda aynıdır: anahtar `^[a-zA-Z][a-zA-Z
 ## Sözleşme
 
 - Tel biçimi `packages/schemas/utp/v1/event.schema.json` ile birebir: `platform="python"`, `schema_version=1`,
-  `sdk={name:"feralin-python",version:"0.1.0"}`, `occurred_at` UTC RFC3339 ms, `event_id` monotonik ULID.
+  `sdk={name:"feralin-python",version:"0.2.0"}`, `occurred_at` UTC RFC3339 ms, `event_id` monotonik ULID.
 - `tenant_id`, `project_id`, `verified` **gönderilmez**; sunucu `X-Feralin-Project-Key` bağlamından çözer.
 - `Idempotency-Key`, Web SDK ile aynıdır: sıralı tüm `event_id` değerlerinin FNV-1a 64 özeti ve olay sayısı. Sonucu bilinmeyen batch aynı içerik ve aynı anahtarla yeniden denenir; araya giren olaylar sonraki batch'e kalır.
 - `fr_click` yalnız `consent.advertising` doğruysa gönderilir, aksi halde olaydan çıkarılır.

@@ -53,7 +53,7 @@ client.close()               // suspend; kalan olayları en fazla 5 sn içinde g
 | event | PARTIAL (JVM ve Android OkHttp emülatörde gerçek toplayıcıyla sınandı; iOS derlenmedi; yayınsız) |
 | batch | PARTIAL (bellek içi kuyruk, kalıcı değil; iOS derlenmedi) |
 | consent | PARTIAL (istemci düzeyinde; JVM sınandı, iOS derlenmedi) |
-| identity | PARTIAL (identify, group, setUserProperties, setGlobalProperties/clearGlobalProperties ortak kodda; reset yok; jvmTest ile sınandı, Android ve iOS hedefinde koşmadı, iOS derlenmedi) |
+| identity | PARTIAL (identify, açık izinli e-posta/telefon özeti (fr_user_data; yalnız reklam ölçümü izniyle, düz değer kuyruğa girmez; Web ve Node ile ortak vektörler), push çağrıları, group, setUserProperties, setGlobalProperties/clearGlobalProperties ortak kodda; reset yok; jvmTest ile sınandı, Android ve iOS hedefinde koşmadı, iOS derlenmedi) |
 | attribution | PLANNED (platform köprüleri yok; sdks/android ve sdks/swift kullanılır) |
 | deeplink | PLANNED |
 | revenue | PARTIAL (trackRevenue → feralin_purchase istemci beyanı; verified yalnız sunucuda, makbuz doğrulayıcı BLOCKED_EXTERNAL; jvmTest testli, gerçek toplayıcı e2e yok) |
@@ -67,7 +67,7 @@ client.close()               // suspend; kalan olayları en fazla 5 sn içinde g
 |---|---|---|
 | source | PARTIAL | commonMain, jvmMain ve androidMain derlendi; iosMain yazıldı, derlenmedi: Kotlin/Native iOS macOS ister. |
 | build | PARTIAL | jvmJar ve compileReleaseKotlinAndroid geçti (Gradle 8.14.2, Kotlin 2.2.20, Ktor 3.3.3); iOS NOT_RUN, macOS yok. |
-| test | PARTIAL | jvmTest 40 test 0 kaldı, gerçek TCP ve CIO dahil; testDebugUnitTest 34 test 0 kaldı, ana makine JVM'inde sahte taşımayla. iOS testleri NOT_RUN, macOS yok. |
+| test | PARTIAL | jvmTest 71 test 0 kaldı (3 Aralık 2026; ortak e-posta/telefon vektörleri ve push dahil), gerçek TCP ve CIO dahil; testDebugUnitTest 34 test 0 kaldı, ana makine JVM'inde sahte taşımayla. iOS testleri NOT_RUN, macOS yok. |
 | registry | BLOCKED_EXTERNAL | Maven Central namespace ve imza anahtarı yok. |
 | clean_install | PARTIAL | JVM ve Android: yerel Maven dizinine yayımlandı; boş Gradle projesine (JVM) ve boş Android uygulamasına (13 Kasım 2026, scripts/e2e-emulator.mjs, release APK R8 ile) kuruldu. iOS kurulumu denenmedi: macOS gerekir. |
 | event_receipt | PARTIAL | JVM: scripts/sdk-e2e/run.mjs kmp: 202, outbox, izinsiz red, 401, idempotency geçti. Android OkHttp (13 Kasım 2026, scripts/e2e-emulator.mjs, API 36 emülatör, gerçek cihaz değil): 202, ağ kesikken kuyrukta tutma, ağ gelince gönderim, outbox ve ClickHouse FINAL satırları tam bir kez. iOS Darwin motoru sınanmadı. |

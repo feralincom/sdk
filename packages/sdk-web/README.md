@@ -29,12 +29,109 @@ track("signup_completed", { plan: "growth" });
 ```
 
 ## API
-`initialize(options)`, `page(props?)`, `track(name, props?)`, `identify(userId)`, `group(groupId, traits?)`, `setUserProperties(props)`, `setGlobalProperties(props)`, `clearGlobalProperties()`, `setConsent(consent)`, `optOut()`, `reset()`, `flush()`, `getStatus()`.
+`initialize(options)`, `page(props?)`, `track(name, props?)`, `identify(userId)`, `setUserData(özet)` (yalnız SHA-256 özeti; bkz. e-posta/telefon modülü), `subscribe(dinleyici)` (eklenti modülleri için), `group(groupId, traits?)`, `setUserProperties(props)`, `setGlobalProperties(props)`, `clearGlobalProperties()`, `setConsent(consent)`, `optOut()`, `reset()`, `flush()`, `getStatus()`.
 
 Kimlik yöntemleri (UTP §8.2): `group(groupId, traits?)` → `fr_group`, `setUserProperties(props)` → `fr_user_properties`, `setGlobalProperties(props)` ve `clearGlobalProperties()`. Anahtar `^[a-zA-Z][a-zA-Z0-9_]{0,63}$`, çağrı başına ve global haritada en çok 50; değer yalnız dizge (≤256 karakter, e-posta biçiminde değil), sonlu sayı ya da mantıksal. Kişisel veriye benzeyen anahtar (e-posta, telefon, IP, ad soyad, adres, kimlik numarası, parola, doğum tarihi) ve doğrulama alanları (`verified`, `receipt` vb.) istemcide düşer. Global özellikler `fr_` dışındaki her olaya eklenir, olayın kendi özelliği aynı anahtarda ezer, `null` anahtarı siler, `reset()` temizler. Grup kimliği 1-128 karakter, `@` ve kontrol karakteri içermez. Toplayıcı yalnız projenin kullanıcı özelliği izin listesindeki anahtarları saklar; liste boşsa otomatik kip: kişisel veriye benzemeyen her anahtar saklanır. Global özellikler yalnız bellektedir, depoya yazılmaz.
 
 ## Sayfada görünür süre (`fr_page_engagement`)
 Çekirdek SDK her `page_view` için sekmenin gerçekten görünür olduğu süreyi (`document.visibilityState === "visible"`) biriktirir ve `fr_page_engagement` {`visible_ms`} olayı olarak gönderir; arka plandaki sekmenin süresi sayılmaz, oturumun son sayfası da ölçülür. Olay üç noktada kuyruğa girer: sekme gizlenince (`visibilitychange`), sayfa kapanırken (`pagehide`; ikisinde de sayfa kapanışı gönderiminden önce, aynı istekle çıkar) ve sonraki `page_view`'dan hemen önce (tek sayfalı uygulamada rota değişimi ya da elle `page()`). Olayın `context.page_url`, `context.page_title` ve `session_id` değerleri ölçülen `page_view` anındakilerdir, gönderim anındakiler değil; olay oturumu uzatmaz. `visible_ms` son gönderimden beri geçen görünür süredir (tam milisaniye, 1 000-3 600 000; üstü bir saate kırpılır): bir sayfa görüntülemesi için birden çok olay gelebilir, sunucu oturum ve sayfa başına toplar. 1 saniyenin altındaki birikim gönderilmez, aynı sayfa görüntülemesinin sonraki gönderimine devreder. İzin kapısı diğer olaylarla aynıdır: `consent.analytics` yoksa olay üretilmez; izin geri çekilince, `reset()` ve `destroy()` ile birikim gönderilmeden silinir. Global özellikler ve `utm_*` bu olaya eklenmez. Kapatmak için `initialize({ ..., pageEngagement: false })` (varsayılan `true`).
+
+## Reklam ağı eşleştirme kimlikleri (yalnız reklam izniyle)
+Feralin reklam ağlarına dönüşümü sunucudan gönderir (Meta Conversions API, Google Data Manager API, TikTok Events API, Snap ve Pinterest Conversions API); sitenin o ağların pikselini ya da SDK'sını kurması gerekmez. Ağın dönüşümü reklam tıklamasıyla eşleştirebilmesi için tıklama kimliğinin **değeri** gerekir. Çekirdek SDK bu değerleri **yalnız `consent.advertising === true` iken** okur, saklar ve olaya ekler. Reklam izni yokken adres çubuğundaki kimlik ve ağ çerezleri hiç okunmaz; yalnız kimliğin türü (`fr_click_type`, ör. `gclid`) trafik kaynağı sınıflaması için gider, değer gönderilmez ve saklanmaz.
+
+| Olay özelliği | Ağ | Kaynak (öncelik sırasıyla) |
+|---|---|---|
+| `fbc` | Meta | `_fbc` çerezi (adresteki `fbclid` ile aynı tıklamaysa ya da adreste `fbclid` yoksa); yoksa adresteki `fbclid`'den kurulur: `fb.1.<ilk görülme anı, ms>.<fbclid>` |
+| `fbp` | Meta | Yalnız `_fbp` çerezi (Meta Pixel yazdıysa). Pikselsiz sitede alan yoktur: Feralin bu değeri üretmez |
+| `gclid`, `gbraid`, `wbraid` | Google | Adres parametresi. Adreste yeni bir Google kimliği görülünce saklanan öteki Google kimlikleri (önceki tıklama) bırakılır |
+| `ttclid` | TikTok | Adres parametresi, yoksa `ttclid` çerezi |
+| `ttp` | TikTok | `_ttp` çerezi |
+| `sc_click_id` | Snap | `ScCid` adres parametresi |
+| `sc_cookie1` | Snap | `_scid` çerezi |
+| `epik` | Pinterest | `_epik` çerezi, yoksa `epik` adres parametresi |
+
+- **Biçim:** değer `^[A-Za-z0-9._~-]{4,512}$` kuralına uymazsa (boşluk, `=`, `%`, çok kısa, çok uzun) atılır ve sıradaki kaynağa bakılır; dönüşüm gönderimi aynı kuralı sunucuda uygular. `fbclid` olduğu gibi kullanılır, harf büyüklüğü değiştirilmez.
+- **Hangi olaylar:** `fr_` ile başlayan sistem olayları dışındaki her olay (`page_view`, `track`, `trackRevenue`). Açıkça verilen aynı adlı özellik ezilmez; 100 özellik sınırı aşılmaz. Sayfa adresi (`page_url`) yine sorgusuz gider.
+- **Saklama:** tıklama kimliği yalnız iniş sayfasının adresindedir, dönüşüm ise sonraki sayfada ya da oturumda olur. Adresten okunan değer SDK'nın deposunda (`localStorage`, anahtar `fr_adc`) görüldüğü anla birlikte saklanır: `fbc`, `gclid`, `gbraid`, `wbraid` 90 gün (Meta'nın `_fbc` için önerdiği ve Google'ın `_gcl_*` çerezlerinin süresi), `ttclid`, `sc_click_id`, `epik` 30 gün. Süresi dolan değer silinir; yeni bir tıklama ya da ağın kendi çerezi saklanan değerin yerine geçer (en son tıklama geçerlidir). Ağın kendi çerezi her olayda yeniden okunur, kopyası saklanmaz. Çerez yazılmaz. Depo alan adına özeldir: alt alan adları arasında taşınmaz.
+- **İzin sonradan verilirse:** izin verilmeden önce hiçbir değer okunmaz ve bellekte de tutulmaz. İzin geldiği anda (`setConsent`) adres çubuğu ve çerezler okunur: ziyaretçi hâlâ iniş sayfasındaysa kimlik alınır; izin vermeden başka sayfaya geçtiyse o tıklamanın kimliği alınamaz (ağ çerezi varsa o okunur).
+- **İzin geri çekilirse** (`setConsent` ile `advertising` kapatılır, `optOut`): saklanan değerler ve henüz gönderilmemiş olaylardaki kopyaları silinir. `reset()` da saklanan değerleri siler. Reklam izni yokken geliştiricinin açıkça verdiği aynı adlı özellikler (`gclid`, `fbc`…) de gönderilmez.
+- **Toplayıcı:** reklam izni olmayan olayda bu on özelliği olay deposuna yazmaz (eski ya da üçüncü taraf istemci gönderse de).
+- **Kapatmak için:** `initialize({ ..., adClickIds: false })`; reklam izni olsa da değer okunmaz, yalnız tür gider. Özellik adları `AD_CLICK_KEYS` olarak dışa aktarılır.
+
+Resmî kaynaklar (28 Kasım 2026'da okundu): Meta `fbc`/`fbp` biçimi ve `_fbc` süresi [developers.facebook.com/docs/marketing-api/conversions-api/parameters/fbp-and-fbc](https://developers.facebook.com/docs/marketing-api/conversions-api/parameters/fbp-and-fbc); Google çerez süreleri [business.safety.google/adscookies](https://business.safety.google/adscookies/), `gclid` [support.google.com/google-ads/answer/9744275](https://support.google.com/google-ads/answer/9744275), `gbraid`/`wbraid` [support.google.com/google-ads/answer/10417364](https://support.google.com/google-ads/answer/10417364); TikTok `ttclid`/`_ttp` [github.com/tiktok/gtm-template-eapi](https://github.com/tiktok/gtm-template-eapi) (`template.js`) ve [ads.tiktok.com/help/article/using-cookies-with-tiktok-pixel](https://ads.tiktok.com/help/article/using-cookies-with-tiktok-pixel); Snap `sc_click_id`/`sc_cookie1` [developers.snap.com/api/marketing-api/Conversions-API/Parameters](https://developers.snap.com/api/marketing-api/Conversions-API/Parameters); Pinterest `click_id` [developers.pinterest.com/docs/track-conversions/track-conversions-in-the-api](https://developers.pinterest.com/docs/track-conversions/track-conversions-in-the-api/). Snap ve Pinterest tıklama kimliği için belgede saklama süresi bulunamadı; 30 gün Feralin'in kendi sınırıdır.
+
+## E-posta/telefon eşleşmesi (`@feralin/web/user-data`, `dist/feralin-userdata.iife.js`; yalnız reklam izniyle)
+Reklam ağı kullanıcı kimliğiniz e-posta ya da telefon biçiminde değilse de dönüşümü kişiyle eşleştirebilsin diye e-posta ve telefonu verebilirsiniz. Değer **tarayıcıda** normalize edilir ve SHA-256 ile özetlenir (Web Crypto; güvenli bağlam, yani https gerekir); düz değer atılır, depoya yazılmaz ve Feralin'e **hiç gitmez**. Özet olaya `fr_user_data` olarak yalnız `consent.advertising === true` iken eklenir; `fr_` sistem olaylarına eklenmez. Toplayıcı bu özelliği olay deposuna yazmaz: projenin açık bir reklam hedefi o olay adını eşliyorsa en çok üç gün yaşayan bir tabloya, oradan da reklam ağına giden şifreli teslim gövdesine geçer. Panelde, MCP'de ve raporlarda görünmez.
+
+```ts
+import { initialize } from "@feralin/web";
+import { identify } from "@feralin/web/user-data";
+const feralin = initialize({ projectKey: "pk_live_…", collectUrl: "https://feralin.com/collect", consent: { analytics: true, advertising: true } });
+await identify(feralin, "uye-42", { email: "ayse@example.com", phone: "+90 555 111 22 33" });
+feralin.track("sign_up"); // fr_user_data: { em, ph, ph_digits } (yalnız özet)
+```
+
+Snippet: `<script src="…/feralin-userdata.iife.js"></script>` sonra `feralinUserData.identify(feralin.initialize({...}), "uye-42", { email, phone })`.
+
+| Özet | Kural | Ağ |
+|---|---|---|
+| `em` | Kenar boşlukları atılmış, küçük harfli e-posta | Meta, TikTok, Snap, Pinterest (Google'da gmail dışı) |
+| `em_google` | gmail.com / googlemail.com adresinde `@` öncesi nokta ve `+` ile sonrası atılır; öteki alan adlarında gönderilmez | Google |
+| `ph` | E.164, `+` ile (boşluk, parantez, nokta, tire atılır). Ülke kodsuz numara (`0555…`) telefon sayılmaz | TikTok, Google |
+| `ph_digits` | E.164'ten `+` atılmış rakamlar | Meta, Snap, Pinterest |
+
+- `identify` sözü bitmeden üretilen olaylar özetsiz gider. Özet hesaplanırken `reset()` ya da başka kullanıcı girişi olursa özet yazılmaz.
+- Reklam izni geri çekilince özet gönderilmemiş olaylardan silinir; `reset()` ve başka bir `identify(userId)` özeti siler. Çekirdeğin `setUserData(özet)` yöntemi yalnız 64 karakter küçük harfli onaltılı değer kabul eder: düz e-posta yanlışlıkla verilirse düşer.
+- Dinleyici eklentilere (piksel modülü dahil) özet geçmez.
+
+## Reklam pikseli modülü (`@feralin/web/pixels`, `dist/feralin-pixels.iife.js`; isteğe bağlı, varsayılan kapalı)
+Varsayılan yol sunucudan sunucuya gönderimdir: piksel gerekmez. Proje sahibi panelde (Entegrasyonlar → reklam ağı hedefi → "Tarayıcı pikselini de yükle") ya da MCP `update_ad_conversion browser_pixel=true` ile açarsa bu modül Meta Pixel ve TikTok Pixel'i siteye ekler; sitede yalnız Feralin kodu yeterlidir.
+
+```html
+<script src="…/feralin.iife.js"></script>
+<script src="…/feralin-pixels.iife.js"></script>
+<script>
+  var fr = feralin.initialize({ projectKey: "pk_live_…", collectUrl: "https://feralin.com/collect", consent: { analytics: true } });
+  feralinPixels.mountPixels({ client: fr, apiUrl: "https://feralin.com/api", projectKey: "pk_live_…" });
+  // CMP reklam iznini verince: fr.setConsent({ analytics: true, advertising: true });
+</script>
+```
+
+- **İzin:** analitik ve reklam izni (`consent.advertising === true`) verilmeden modül **hiçbir istek yapmaz**: Feralin yapılandırması (`GET /v1/ad-pixels`) dahil. Yapılandırma sekme oturumunda `sessionStorage`'da (`fr_px_*`, yalnız Pixel kimliği ve eşleme) 5 dakika tutulur; süre dolunca `If-None-Match` ile sorulur (304 gövdesiz). Sınır aşımı ya da ağ hatasında eski önbellek kullanılır. Eşleme doğrulanır ve yalnız kendi anahtarları okunur (`constructor` gibi adlar olay sayılmaz). İzin verilince yapılandırmayı okur, ağın resmî temel kodunun yaptığını yapar (`fbq` / `ttq` kuyruğu) ve resmî yükleyiciyi ekler: `https://connect.facebook.net/en_US/fbevents.js`, `https://analytics.tiktok.com/i18n/pixel/events.js?sdkid=<Pixel kodu>&lib=ttq`. O sayfanın görüntülenmesini bildirir (`PageView`, `ttq.page()`).
+- **Tekilleştirme:** eşlenen her Feralin olayı piksele, toplayıcıya giden olayla **aynı `event_id`** ile gider: Meta `fbq('track', ad, params, { eventID })`, TikTok `ttq.track(ad, params, { event_id })`. Sunucu gönderimi (Conversions API / Events API) aynı kimliği taşıdığı için ağ olayı bir kez sayar. Olay adı eşlemesi hedefin eşlemesindendir (TikTok'ta web sözlüğündeki karşılık). Tutar yalnız hedefin gelir kuralı `measured` ise gider (istemci beyanı).
+- **Geri çekme:** izin geri çekilince yeni olay iletilmez ve kitaplıklara bildirilir (`fbq('consent','revoke')`, `ttq.revokeConsent()`); izin yeniden verilince `grant`. Yüklenmiş betik o sayfadan kaldırılamaz; sonraki sayfada izin yoksa yüklenmez. Ağın çerezleri (`_fbp`, `_ttp`) ağın kitaplığınca yazılır; çerez politikanızda Meta ve TikTok'u üçüncü taraf alıcı olarak listeleyin.
+- **Kapsam:** Meta'nın otomatik olay toplaması kapatılır (`fbq('set','autoConfig',false,…)`): piksele yalnız Feralin'in eşlediği olaylar gider. Sayfada zaten `fbq` ya da `ttq` varsa (kendi pikseliniz) o ağa dokunulmaz. Çocuklara yönelik uygulama kipindeki (COPPA) projede yapılandırma boştur, betik yüklenmez. E-posta/telefon özeti piksele gitmez.
+- **Sınır:** modül bağlanmadan önce üretilmiş `page_view` olayının kimliği piksele verilmez (çekirdek 8 KB bütçesi); modül sayfa görüntülemesini kendi bildirir. Tek sayfalı uygulamadaki sonraki `page_view` olayları kimlikleriyle gider.
+- **CSP:** `script-src` içine `https://connect.facebook.net https://analytics.tiktok.com`, `connect-src` ve `img-src` içine `https://www.facebook.com https://*.tiktok.com https://*.tiktokw.us` ve Feralin API kökü eklenmelidir (ağların kendi belgelerindeki güncel liste esastır). **SRI:** ağların yükleyicisi sürümsüz ve sık değişen bir adrestir; bütünlük özeti (`integrity`) verilemez. Feralin'in kendi dosyaları (`feralin.iife.js`, `feralin-pixels.iife.js`) sürümlü yayımlanır ve SRI ile yüklenebilir.
+- **Doğrulama:** Playwright testi (`tests/e2e/specs/sdk-pixels.spec.ts`, `playwright.sdk.config.ts`) izin yokken istek olmadığını, izinle doğru yükleyici adreslerini ve `fbq`/`ttq` kuyruğundaki `event_id` değerini ağa çıkmadan kanıtlar. Gerçek Meta Pixel Helper ve TikTok Pixel Helper ile canlı doğrulama açık iştir.
+
+## Site pikselleri modülü (`@feralin/web/tags`, `dist/feralin-tags.iife.js`)
+Reklam ağının piksel kodunu panele (Bağlantılar → Site pikselleri), sohbet asistanına ya da MCP `add_site_pixel` aracına verin. Siteye başka kod eklemeden iki iş yapılır:
+
+- **Sayma (21 ağ):** sitede zaten kurulu pikselin çağrıları izlenir ve `fr_pixel_event` olarak Feralin'e yazılır. Pikselin çalışması değişmez.
+- **Yükleme (14 ağ, isteğe bağlı):** piksel sitede yoksa ağın resmî betiği eklenir; sayfa görüntüleme, kayıt ve satın alma ağa iletilir.
+
+```ts
+import { initialize } from "@feralin/web";
+import { mountTags } from "@feralin/web/tags";
+
+const client = initialize({ projectKey: "pk_live_…", collectUrl: "https://feralin.com/collect", consent: { analytics: true } });
+mountTags({ client, apiUrl: "https://feralin.com/api", projectKey: "pk_live_…" });
+```
+
+feralin.com'dan sunulan `/sdk/feralin.iife.js` kullanan sitede `mountTags` çağrısı gerekmez: projede piksel varsa modül kendiliğinden iner. `feralin.initialize({ tags: false })` bunu kapatır.
+
+| Ağ | Destek |
+|---|---|
+| Meta, TikTok, Google etiketi, Snap, Pinterest, X, LinkedIn, Microsoft UET, Reddit, Yandex Metrica, Taboola, Spotify, OpenAI (ChatGPT Ads), Axon (AppLovin) | sayma ve yükleme |
+| Google Tag Manager, Criteo, Amazon, Quora, VK, Outbrain, Kwai | yalnız sayma |
+
+- **İzin:** analitik izni yoksa istek, betik ve olay yoktur. Betik için ayrıca reklam izni gerekir. İzin çekilince yeni olay gitmez; ağın izin çağrısı varsa yapılır. Yüklenmiş betik o sayfadan kaldırılamaz.
+- **Gizlilik:** çağrının yalnız olay adı okunur. Tutar, e-posta, adres ve öteki parametreler okunmaz. Beklenmeyen ya da altı rakamdan çok sayı taşıyan ad `custom` yazılır. Verilen kod çalıştırılmaz; sunucu yalnız ağın adını ve herkese açık piksel kimliğini kaydeder.
+- **Çift sayım yok:** sitede aynı ağ kuruluysa ikinci kez yüklenmez. Feralin'in kendi ilettiği olay `source: "feralin"`, sitenin çağrısı `source: "site"` olur. Sayım gelire ve dönüşüme karışmaz.
+- **Sınır:** ağın sunucusuna ulaşıp ulaşmadığı bilinmez; sayılan, sayfadaki çağrıdır. Reklam engelleyici betiği durdurabilir. Ağın betiği yüklenince ağ kendi ayarına göre ek veri toplayabilir (ör. otomatik eşleştirme); bunu ağın panelinden yönetin.
+- **CSP:** yüklenen ağın adresleri `script-src`, `connect-src` ve `img-src` listenizde olmalıdır.
+- **Doğrulama:** `tests/e2e/specs/sdk-site-pixels.spec.ts` gerçek tarayıcıda, ağa çıkmadan çalışır. Gerçek reklam hesabıyla canlı doğrulama açık iştir.
 
 ## Replay/heatmap modülü (`@feralin/web/replay`, `dist/feralin-replay.iife.js`)
 Ayrı betiktir; çekirdek bütçesine girmez ve varsayılan yüklenmez. **DOM kaydı, metin, form değeri ve oturum oynatma yoktur**: yalnız üç etkileşim olayı gider (`fr_replay_click` {sel, x, y, vp}, `fr_replay_scroll` {depth, vp}, `fr_replay_view` {sel, vp}; `view` yalnız `data-fr-view` işaretli bölümlerde). Seçici maskelidir ve maskeleme kapatılamaz: etiket adı, güvenli `id` ve `:nth-of-type`; sınıf, öznitelik değeri, `href`, `value` ve metin hiç okunmaz; `data-fr-mask` taşıyan ata zinciri `[masked]` ile keser; form öğeleri yalnız `input[type=…]` yazılır. Koordinatlar görünüm alanına göre yüzdedir, görünüm alanı sınıf olarak gider (`xs|sm|md|lg|xl`), piksel gönderilmez.
@@ -102,7 +199,7 @@ captureVitals({ client, sampleRate: 1 });   // sampleRate: sayfa yüklemesi baş
 - `fr_aid` izin verilmeden depoya yazılmaz; kimlik bellekte kalır, izin verilince yazılır, izin geri çekilince silinir ve yenilenir: izin yeniden verilse de eski anonim kimlik ve oturum geri gelmez.
 - `fr_sid` oturum kimliğini ve son etkinlik anını tutar; aynı kurala uyar (izin yoksa yazılmaz, izin geri çekilince silinir). Oturum sayfa yüklemeleri ve sekmeler arasında sürer; 30 dakika hareketsizlikten sonraki ilk olay yeni oturum başlatır. İzin yokken oturum yalnız o sayfa örneğinin belleğindedir.
 - `autoTrack` açıkken izin sonradan gelirse o sayfanın `page_view` olayı `setConsent` ile bir kez üretilir.
-- `page_url` scheme+host+path, `referrer` yalnız origin gönderilir. Sorgu ve parça gönderilmez; yalnız `utm_source/medium/campaign/term/content` `properties.utm_*` olarak taşınır (açıkça verilen özellik ezilmez).
+- `page_url` scheme+host+path, `referrer` yalnız origin gönderilir. Sorgu ve parça gönderilmez; yalnız `utm_source/medium/campaign/term/content` `properties.utm_*` olarak taşınır (açıkça verilen özellik ezilmez). Reklam tıklama kimliğinin türü `fr_click_type` olarak gider; değeri yalnız reklam izniyle, yukarıdaki "Reklam ağı eşleştirme kimlikleri" kurallarıyla gider.
 - Parmak izi, canvas/font taraması, IP toplama yok. `properties` anahtarları allowlist deseniyle filtrelenir.
 - IIFE gzip bütçesi 8 KB (build'de doğrulanır).
 

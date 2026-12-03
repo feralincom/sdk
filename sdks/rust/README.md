@@ -7,10 +7,10 @@ Sunucu, CLI ve masaüstü için UTP v1 istemcisi. Olaylar `POST /v1/batch` üzer
 | Konu | Durum |
 |---|---|
 | Kod ve testler | Rust 1.100 (Windows, MSVC) ile derlendi; `lifecycle: INTEGRATION_TESTED` |
-| `cargo build`, `cargo test` | `PASS` (16 Kasım 2026): 15 modül, 23 istemci, 9 gelir/kimlik/hata sözleşmesi, 4 gerçek HTTP testi ve 1 doküman testi; `cargo fmt --check` ve `cargo clippy --all-targets -D warnings` temiz (Tauri eklentisi bu turda yeniden derlenmedi) |
+| `cargo build`, `cargo test` | `PASS` (3 Aralık 2026): 20 modül, 23 istemci, 12 gelir/kimlik/hata/özet sözleşmesi, 4 gerçek HTTP ve 1 doküman testi; `cargo fmt --check` ve `cargo clippy --workspace --all-targets -D warnings` temiz |
 | Gerçek `services/collect` | `PASS`: `node scripts/sdk-e2e/run.mjs rust` (crate kopyası boş tüketiciye yerel yolla bağlanır; 202 + outbox, fr_click izin kuralı, izinsiz red, 401, aynı anahtarla idempotent tekrar) |
-| Tauri eklentisi | `cargo build -p tauri-plugin-feralin` Tauri 2.12 ile derlendi; eklentinin kendi testi yok, gerçek Tauri uygulamasında ve pencerede denenmedi |
-| crates.io yayını | Yayında: `feralin` 0.1.0 (19 Kasım 2026); `cargo add feralin` |
+| Tauri eklentisi | `cargo build -p tauri-plugin-feralin` Tauri 2.12 ile derlendi (3 Aralık 2026); eklentinin kendi testi yok (`userData` çözümü çekirdekte sınanır), gerçek Tauri uygulamasında ve pencerede denenmedi |
+| crates.io yayını | Yayında: `feralin` 0.1.0 (19 Kasım 2026); `cargo add feralin`. Bu kaynak `0.2.0` yayın adayıdır, henüz yayımlanmadı |
 
 `Cargo.lock` depodadır (yeniden üretilebilir yerel koşu için; crate yayınında kullanılmaz). Yerel doğrulama: `scripts/ci-local.sh --only sdk-rust`.
 
@@ -58,7 +58,7 @@ client.close(Duration::from_secs(5));   // çıkmadan önce çağırın
 Varsayılan izin hepsi kapalıdır. Karar uygulamanındır; `Config::consent` ve `Client::set_consent` ile verilir.
 
 - `analytics` yoksa olay üretilmez, `track` `Ok(None)` döner. Geri çekilince kuyruk atılır.
-- `advertising` yoksa `fr_click` çıkarılır.
+- `advertising` yoksa `fr_click` çıkarılır ve e-posta/telefon özeti üretilmez.
 - 401 ve 403 kuyruğu atar, uygulama düşmez. Ağ hatası, 5xx ve 429 kuyrukta tutar, aynı `Idempotency-Key` ile 1 sn → 30 sn geri çekilmeyle yeniden dener.
 
 Anahtar loglanmaz; SDK log yazmaz. PII toplanmaz, parmak izi yok, `verified` gönderilmez. `Status` anahtar içermez.
@@ -94,6 +94,20 @@ client.capture_error_report(ErrorReport::new("CheckoutTimeout", "ödeme 30 sn i�
 - **`track_revenue`** istemci beyanıdır: sunucu satırı yalnız makbuz doğrulayıcısı onaylarsa REAL_VERIFIED sayar, aksi hâlde ESTIMATED kalır. `verified`, `verification`, `receipt_digest` gibi alanlar çağıranın özelliklerinden düşürülür. Kurallar Web SDK `buildRevenueProperties` ile aynıdır: `transaction_id` 1..128, `amount_minor` 0..2^53-1, `currency` `^[A-Z]{3}$`, `quantity` 0..100000 (varsayılan 1), abonelik iptalinde tutar 0, makbuz belirteci 1..8192. Geçersiz girdi `Error::InvalidEvent` döner.
 - **`group` / `set_user_properties`**: anahtar `^[a-zA-Z][a-zA-Z0-9_]{0,63}$`, çağrı başına en çok 50 özellik (sözlük sırası); değer dizge (≤256, kontrol karakteri yok, e-posta biçiminde değil), sayı ya da bool. Kişisel veriye benzeyen anahtar (e-posta, telefon, IP, ad soyad, adres, kimlik no, parola, doğum tarihi) ve doğrulama alanı düşer. Geçersiz grup kimliği (`@`, kontrol karakteri, boş, >128) `Error::InvalidEvent`; geçerli özellik kalmazsa `set_user_properties` `Ok(None)` döner. Toplayıcı yalnız projenin izin listesindeki anahtarları saklar.
 - **`capture_error` / `capture_error_report`**: `error_type` (türün kısa adı, ≤64), temizlenmiş `message` (URL, e-posta, UUID, rakamlı uzun belirteç ve 7+ rakamlı sayı etiketlenir; ≤200), `fingerprint` (FNV-1a 64, `tür|rakamsız mesaj`), `frame_count`, `handled`, `fatal`, `origin` ve `Config::app_version` verildiyse `app_version` (≤32). Rust hataları yığın izi taşımaz: çerçeve listesi boştur, `top_frame` gitmez; ham yığın izi ve dosya yolu hiçbir zaman gitmez. Süreç başına en çok 20 olay, aynı parmak izi için 3; `Config::error_sample_rate` ile örnekleme. İzin yoksa sayaç tüketilmez.
+
+## E-posta ve telefon özeti (reklam ağı eşleşmesi)
+
+```rust
+use feralin::{Event, UserData};
+
+client.track(
+    Event::new("sign_up")
+        .user_id("user_42")
+        .user_data(UserData::new().email(email).phone("+905551112233")),
+)?;
+```
+
+Değer bu süreçte normalize edilir, SHA-256 ile özetlenir ve atılır: kuyruğa, günlüğe ve ağa düz değer yazılmaz. Özet yalnız `consent.advertising` true iken üretilir ve olaya `fr_user_data` olarak eklenir (`em`, gmail için `em_google`, E.164 `ph`, `+`suz `ph_digits`). İzin yoksa, `fr_` sistem olaylarında ya da olayda 100 özellik varsa eklenmez; çağıranın verdiği `fr_user_data` özelliği düşer. `Revenue` da `user_data` alır. Telefonu ülke koduyla (`+90…`) verin. Kurallar Web ve Node SDK ile aynıdır (ortak vektörler `packages/sdk-web/test/user-data-vectors.json`). Toplayıcı özeti olay deposuna yazmaz. 0.2.0 adayında; yayımlı 0.1.0'da yoktur. SHA-256 için `sha2` (RustCrypto, saf Rust) kullanılır.
 
 ## Desteklenmeyenler
 

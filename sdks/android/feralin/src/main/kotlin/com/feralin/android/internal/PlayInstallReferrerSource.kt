@@ -10,6 +10,10 @@ import java.util.concurrent.atomic.AtomicBoolean
 internal interface ReferrerConnection {
     fun start(onSetupFinished: (Int) -> Unit, onDisconnected: () -> Unit)
     fun referrer(): String?
+    /** Install Referrer API `referrerClickTimestampSeconds` (cihaz saati, saniye); bilinmiyorsa 0. */
+    fun clickTimestampSeconds(): Long = 0L
+    /** Install Referrer API `installBeginTimestampSeconds` (cihaz saati, saniye); bilinmiyorsa 0. */
+    fun installBeginTimestampSeconds(): Long = 0L
     fun end()
 }
 
@@ -23,13 +27,19 @@ private class PlayReferrerConnection(context: Context) : ReferrerConnection {
         })
     }
 
-    override fun referrer(): String? = client.installReferrer?.installReferrer
+    // Tek IPC: yanıt bir kez okunur, dizgi ve zamanlar aynı yanıttan gelir.
+    private val details by lazy { client.installReferrer }
+
+    override fun referrer(): String? = details?.installReferrer
+    override fun clickTimestampSeconds(): Long = details?.referrerClickTimestampSeconds ?: 0L
+    override fun installBeginTimestampSeconds(): Long = details?.installBeginTimestampSeconds ?: 0L
     override fun end() = client.endConnection()
 }
 
 /**
  * Play Install Referrer'ı okur. Belge gereği değer değişmez, bu yüzden motor bunu kurulumda bir kez çağırır.
- * Ham dizgi yalnız izin listesinden geçer; saklanmaz ve loglanmaz. Tıklama/kurulum zaman damgaları sözleşme gereği okunmaz.
+ * Ham dizgi yalnız izin listesinden geçer; saklanmaz ve loglanmaz. Tıklama ve kurulum başlangıcı zamanları yalnız referrer Google Ads
+ * tıklama kimliği taşıyorsa okunur ve onunla birlikte (reklam ölçümü izniyle) gönderilir; öteki kanıtlarda okunmaz.
  */
 internal class PlayInstallReferrerSource(
     private val connectionFactory: () -> ReferrerConnection,
@@ -106,7 +116,10 @@ internal class PlayInstallReferrerSource(
     }
 
     private fun readParams(connection: ReferrerConnection): AttributionParams? = try {
-        AttributionParams.parseQuery(connection.referrer())
+        // Google Ads uygulama kampanyası doğrudan Play'e gittiğinde referrer `gclid`/`gbraid`/`wbraid` taşır; yalnız burada okunur.
+        AttributionParams.parseQuery(connection.referrer(), googleClickIds = true).let { parsed ->
+            if (parsed.googleClickIds.isEmpty()) parsed else parsed.withReferrerTimestamps(connection.clickTimestampSeconds(), connection.installBeginTimestampSeconds())
+        }
     } catch (e: Exception) {
         log("referrer okunamadı: ${e.javaClass.simpleName}")
         null

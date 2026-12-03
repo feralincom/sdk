@@ -26,6 +26,7 @@ public class FeralinPlugin: CAPPlugin, CAPBridgedPlugin {
         CAPPluginMethod(name: "handleShortLink", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "consumeDeferredDeepLink", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "setPushToken", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "trackPushOpen", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "installIdentifier", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "getStatus", returnType: CAPPluginReturnPromise),
     ]
@@ -42,7 +43,7 @@ public class FeralinPlugin: CAPPlugin, CAPBridgedPlugin {
         let config = call.options["config"] as? [String: Any] ?? [:]
         let name = config["sdkName"] as? String ?? "@feralin/capacitor"
         let version = config["sdkVersion"] as? String ?? "0.0.0-dev"
-        let ready = feralin.initialize(config, sdkName: name, sdkVersion: version)
+        let ready = feralin.initialize(config, sdkName: name, sdkVersion: version, platform: .capacitor)
         if ready, config["autoCaptureDeepLinks"] as? Bool ?? true { captureUniversalLinks() }
         call.resolve(["ready": ready])
     }
@@ -79,7 +80,8 @@ public class FeralinPlugin: CAPPlugin, CAPBridgedPlugin {
 
     @objc func identify(_ call: CAPPluginCall) {
         let userID = call.getString("userId") ?? ""
-        run(call) { feralin in ["ok": await feralin.identify(userID)] }
+        let userData = call.options["userData"] as? [String: Any]
+        run(call) { feralin in ["ok": await feralin.identify(userID, userData: userData)] }
     }
 
     @objc func reset(_ call: CAPPluginCall) {
@@ -142,6 +144,11 @@ public class FeralinPlugin: CAPPlugin, CAPBridgedPlugin {
     @objc func setPushToken(_ call: CAPPluginCall) {
         let token = call.getString("token") ?? ""
         run(call) { feralin in Self.eventID(await feralin.setPushToken(token)) }
+    }
+
+    @objc func trackPushOpen(_ call: CAPPluginCall) {
+        let data = call.options["data"]
+        run(call) { feralin in Self.eventID(await feralin.trackPushOpen(data)) }
     }
 
     @objc func installIdentifier(_ call: CAPPluginCall) {

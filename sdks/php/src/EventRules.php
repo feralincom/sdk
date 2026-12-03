@@ -10,6 +10,7 @@ final class EventRules
     public const MAX_PROPERTIES = 100;
     public const MAX_IDENTIFIER_LENGTH = 128;
     public const CLICK_PROPERTY = 'fr_click';
+    public const USER_DATA_PROPERTY = 'fr_user_data';
 
     private const UTM_KEYS = ['utm_source', 'utm_medium', 'utm_campaign', 'utm_term', 'utm_content'];
     private const MAX_UTM_LENGTH = 256;

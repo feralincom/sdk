@@ -2,7 +2,7 @@
 //!
 //! İlkeler (Web ve Python SDK'larıyla aynı):
 //! - `consent.analytics` false ise olay üretilmez, `track` `Ok(None)` döner.
-//! - `consent.advertising` false ise `fr_click` çıkarılır.
+//! - `consent.advertising` false ise `fr_click` çıkarılır ve e-posta/telefon özeti (`fr_user_data`) üretilmez.
 //! - 202 → onay; 4xx (429 hariç) → olaylar atılır; 5xx, 429 ve ağ hatası → kuyrukta kalır ve aynı içerik aynı
 //!   `Idempotency-Key` ile 1 sn → 30 sn üstel geri çekilmeyle yeniden denenir.
 //! - Yalnız proje public anahtarı (`pk_…`) kabul edilir. `tenant_id`, `project_id` ve `verified` gönderilmez.
@@ -28,6 +28,7 @@ mod revenue;
 mod time;
 mod transport;
 mod ulid;
+mod userdata;
 
 pub use capture::{
     error_properties, fnv1a64_hex, scrub_error_message, ErrorOrigin, ErrorReport, ERROR_EVENT_NAME, ERROR_MAX_EVENTS, ERROR_MAX_MESSAGE,
@@ -48,3 +49,4 @@ pub use revenue::{
 };
 pub use transport::{Response, Transport, TransportError, UreqTransport};
 pub use ulid::{is_ulid, UlidGenerator};
+pub use userdata::{google_email, hash_user_data, normalize_email, normalize_phone, UserData, USER_DATA_PROPERTY};

@@ -76,7 +76,7 @@ try { Odeme(); } catch (Exception ex) { feralin.CaptureError(ex); }             
 | event | PARTIAL (net9.0 hedefinde sınandı; cihazda koşmadı, platform=dotnet) |
 | batch | PARTIAL (bellek içi kuyruk, kalıcı değil; cihazda koşmadı) |
 | consent | PARTIAL (net9.0 hedefinde sınandı; cihazda koşmadı) |
-| identity | PARTIAL (identify, reset, Group → fr_group, SetUserProperties → fr_user_properties; dotnet test; cihazda koşmadı) |
+| identity | PARTIAL (identify, reset, Group → fr_group, SetUserProperties → fr_user_properties, SetPushToken ve TrackPushOpen (platform=dotnet belirteci toplayıcıda saklanmaz); dotnet test; cihazda koşmadı) |
 | attribution | PARTIAL (InstallCode → fr_install_code ilk olayda; Play Install Referrer bağlaması yok, cihazda koşmadı) |
 | deeplink | PLANNED |
 | revenue | PARTIAL (trackRevenue → feralin_purchase istemci beyanı; verified yalnız sunucuda, makbuz doğrulayıcı BLOCKED_EXTERNAL; dotnet test testli, gerçek toplayıcı e2e yok) |
@@ -90,7 +90,7 @@ try { Odeme(); } catch (Exception ex) { feralin.CaptureError(ex); }             
 |---|---|---|
 | source | PASS |  |
 | build | PARTIAL | net9.0 ve net9.0-android derlendi (0 uyarı). iOS, Mac Catalyst, Windows derlenmedi: yalnız maui-android iş yükü kurulu, görev gereği kurulmadı. |
-| test | PASS | 12 birim testi net9.0 hedefinde geçti. Platform yaşam döngüsü geri çağrıları birim testinde tetiklenmez. |
+| test | PASS | 17 birim testi net9.0 hedefinde geçti (3 Aralık 2026, .NET SDK 9.0.101; push çağrıları dahil). Platform yaşam döngüsü geri çağrıları birim testinde tetiklenmez. |
 | registry | BLOCKED_EXTERNAL | nuget.org hesabı yok. |
 | clean_install | PASS | dotnet pack çıktısı boş dizine ayrı NuGet önbelleğiyle kuruldu; tüketici sade net9.0. |
 | event_receipt | PARTIAL | scripts/sdk-e2e/run.mjs maui: 202, outbox, izinsiz red, 401, idempotency, FeralinLifecycle ve Dispose gönderimi net9.0 üstünde gerçek toplayıcıyla geçti. İlk 3 koşudan biri kaldı: Dispose ile gönderilen son olay outboxta yoktu (makine yükü altında; Feralin.Sdk kapanış sınırı 5 sn). Yük kalkınca ve commit gecikmesi kapatılınca 5 koşunun 5i geçti; kök neden kanıtlanmadı. Android cihaz, emülatör ve gerçek yaşam döngüsü geri çağrısı KOŞMADI. platform=dotnet. |

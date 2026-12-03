@@ -31,7 +31,7 @@ const (
 	// SDKName olaylardaki sdk.name değeridir.
 	SDKName = "feralin-go"
 	// SDKVersion olaylardaki sdk.version değeridir; her yayınla birlikte güncellenir.
-	SDKVersion = "0.1.0"
+	SDKVersion = "0.2.0"
 	// Platform UTP v1 platform enum değeridir.
 	Platform = "go"
 	// SchemaVersion UTP şema sürümüdür.
@@ -335,8 +335,19 @@ func (c *Client) Track(ctx context.Context, e Event) (*UtpEvent, error) {
 		if !consent.Advertising {
 			delete(ue.Properties, attributionClickProperty)
 		}
+		// E-posta/telefon özeti yalnız SDK'nın kendi hesabıdır: çağıranın aynı adla verdiği değer düşer.
+		delete(ue.Properties, UserDataProperty)
 		if len(ue.Properties) == 0 {
 			ue.Properties = nil
+		}
+	}
+	// Özet yalnız reklam izniyle, fr_ sistem olayları dışında ve şemanın özellik sınırı içinde eklenir; düz değer olaya girmez.
+	if consent.Advertising && !strings.HasPrefix(e.Name, systemEventPrefix) && len(ue.Properties) < MaxProperties {
+		if hashed := HashUserData(e.UserData); hashed != nil {
+			if ue.Properties == nil {
+				ue.Properties = make(map[string]any, 1)
+			}
+			ue.Properties[UserDataProperty] = hashed
 		}
 	}
 	// Serileştirme kuyruğa eklemeden önce yapılır; bozuk bir olay batch'i zehirleyemez.

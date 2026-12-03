@@ -65,12 +65,13 @@ Feralin.getStatus().consent?.advertising; // verilen değer; verilmediyse null
 
 ### İzin yoksa attribution yok
 
-`fr_click`, `utm_*` ve Play Install Referrer okuma yalnız `consent.advertising == true` iken kullanılır. Aksi halde:
+`fr_click`, `utm_*`, Play Install Referrer okuma ve referrer'daki Google Ads tıklama kimlikleri (`gclid`, `gbraid`, `wbraid`) yalnız `consent.advertising == true` iken kullanılır. Aksi halde:
 
 - Referrer hiç okunmaz.
-- `app_first_open` ve `deep_link_opened` üretilir, ama `attribution_source=none` taşır; `fr_click` ve `utm_*` yoktur. Sunucu bu olaylardan tıklama eşlemez.
+- `app_first_open` ve `deep_link_opened` üretilir, ama `attribution_source=none` taşır; `fr_click`, `utm_*`, `gclid`, `gbraid`, `wbraid` yoktur. Sunucu bu olaylardan tıklama eşlemez.
 - Uygulama `track` ile kendi `fr_click` özelliğini verse de çıkarılır.
-- İzin geri çekilirse kuyrukta bekleyen `app_first_open` ve `deep_link_opened` kaybolmaz: `fr_click` ve `utm_*` çıkarılır, `attribution_source=none` olur, izin bloğu güncellenir. Uygulama olaylarından yalnız `fr_click` çıkarılır. Yalnız kanıt taşıyan `consent_followup` olayı silinir.
+- İzin geri çekilirse kuyrukta bekleyen `app_first_open` ve `deep_link_opened` kaybolmaz: `fr_click`, `utm_*`, `gclid`, `gbraid`, `wbraid` çıkarılır, `attribution_source=none` olur, izin bloğu güncellenir. Uygulama olaylarından yalnız `fr_click` çıkarılır. Yalnız kanıt taşıyan `consent_followup` olayı silinir.
+- Google Ads uygulama kampanyası doğrudan Play'e gittiğinde referrer `gclid` (bazen `gbraid`, `wbraid`) taşır; izin varken `app_first_open` olayına aynı adlarla eklenir (`attribution_source=play_install_referrer`). Değer `^[A-Za-z0-9._~-]{4,512}$` desenine uymalıdır, aynı anahtarın ilk değeri geçerlidir, loga yazılmaz. Organik görünümlü UTM ile gelse de kanıttır. Yalnız Play referrer'ından okunur; AppGallery referrer'ında ve App Link adresinde okunmaz. Birim testlidir; gerçek Google Ads kurulumuyla sınanmadı.
 
 İzin sonradan `true` olursa:
 
@@ -119,6 +120,51 @@ navigator.pushNamed(open.destination);           // ör. /urun/42
 ```
 
 Android'de otomatik yakalama açıkken kısa link zaten çözümlenir; gidilecek yolu `Feralin.lastShortLink?.destination` verir. `handleShortLink` ile `handleDeepLink` aynı açılışı sayar, ikisinden yalnız birini çağırın. Markalı alanınız varsa `FeralinConfig(shortLinkHosts: ['fera.fly', 'go.marka.com'])`. `destination` dışarıdan gelen veridir; kendi yönlendirme tablonuzla eşleştirin.
+
+### E-posta tıklama izleme adresleri (ESP)
+
+E-posta servis sağlayıcısı (SendGrid, Iterable, Braze, Klaviyo…) e-postadaki kısa linki kendi tıklama alanına sarar; uygulama bu sarılı adresle açılır ve hedefi bilemez. `resolveTrackedLink` adresi çözer, sonucu olağan link akışına verin:
+
+```dart
+final resolved = await Feralin.resolveTrackedLink(uri.toString());
+final open = await Feralin.handleShortLink(Uri.parse(resolved));
+```
+
+Yönlendirmeler izlenmeden en çok dört adım okunur: her adım 5 sn sınırlı bir `GET` isteğidir (`User-Agent: feralin-flutter-link-resolver`), yalnız durum kodu ve `Location` başlığına bakılır, yalnız `https` adres izlenir. Çözülemezse o ana kadar varılan adres (ilk adımda özgün adres) döner; hata fırlatmaz. Olay üretmez, izin gerektirmez ve SDK başlatılmadan da çalışır. ESP bu isteği tıklama olarak kaydeder. Birim testlidir (yerel soket dahil), gerçek bir ESP adresiyle sınanmadı.
+
+### E-posta ve telefon özeti (reklam ağı eşleşmesi)
+
+```dart
+Feralin.identify('kullanici_42', userData: UserData(email: girisEpostasi, phone: '+905551112233'));
+```
+
+Değer cihazda normalize edilir, SHA-256 ile özetlenir ve atılır: kuyruğa, diske, loga ve ağa düz değer yazılmaz. Özet yalnız reklam ölçümü izni açıkken üretilir ve `fr_` sistem olayları dışındaki olaylara `fr_user_data` olarak eklenir. İzin yoksa ya da çocuk kipi açıksa hiçbir şey üretilmez; izin sonradan verilirse çağrıyı yineleyin. Kullanıcı değişince, izin geri çekilince ve çıkışta özet silinir. Telefonu ülke koduyla (`+90…`) verin. Toplayıcı özeti olay deposuna yazmaz; yalnız panelde açık bir reklam ağı dönüşüm hedefi varsa kullanır. Kurallar Web ve Node SDK ile aynıdır. Cihazda denenmedi.
+
+### Çocuk kipi, izin süresi ve reklam kimliği
+
+```dart
+FeralinConfig(
+  projectKey: 'pk_live_...',
+  collectUrl: 'https://collect.example.com',
+  childDirected: false,        // true: reklam ölçümü ve kişiselleştirme izni her zaman kapalı
+  consentMaxAgeDays: 180,      // reklam ölçümü izninin geçerlilik süresi
+  collectAdvertisingId: false, // true: reklam kimliği ilk açılışta, yalnız izinle bir kez okunur
+);
+```
+
+Süre dolunca `Feralin.getStatus().advertisingConsentExpired` true olur ve izin verilmemiş sayılır; kullanıcı yeniden onaylayınca `Feralin.confirmAdvertisingConsent()` çağırın. Reklam kimliği için Android'de uygulama `play-services-ads-identifier` kütüphanesini ve `AD_ID` iznini ekler; iOS'ta SDK AdSupport'a bağlanmaz, IDFA'yı ATT izninden sonra `advertisingIdProvider` ile verin. Kurallar Android SDK ile aynıdır; cihazda denenmedi.
+
+### Push belirteci ve push açılışı
+
+```dart
+Feralin.setPushToken(token);              // fr_push_token: FCM belirteci ya da onaltılı APNs belirteci
+if (Feralin.isUninstallCheck(message.data)) return; // Feralin'in sessiz kaldırma ölçümü bildirimi: yok sayın
+Feralin.trackPushOpen(message.data);      // fr_push_open: bildirime dokunarak açılış
+```
+
+`setPushToken` belirteç her yenilendiğinde ve uygulama açılışında çağrılır. Belirteç kırpılır; 20-4096 karakter olmalı ve yalnız harf, rakam ve `: _ - . =` içermelidir (iOS'ta APNs cihaz belirtecini onaltılı dizgeye çevirip verin). Aynı belirteç aynı süreçte ikinci kez gönderilmez; izin yokken olay üretilmez ve izin gelince aynı belirteç yeniden bildirilebilir. Panelde kaldırma ölçümü açık değilse sunucu belirteci saklamaz. SDK belirteci kendisi almaz: `firebase_messaging` gibi bir paket uygulamanındır.
+
+`trackPushOpen` bildirim verisinden yalnız `utm_source`, `utm_medium`, `utm_campaign`, `utm_term`, `utm_content` ve `fr_push_id` (`push_id` olarak) alanlarını taşır; değer dizge, kırpıldıktan sonra 1-128 karakter ve kontrol karaktersiz olmalıdır. Başlık, gövde ve öteki veri gitmez. `utm_medium` yoksa `push` yazılır. `fr_uninstall_check: '1'` taşıyan bildirim açılış sayılmaz (`null`). Bildirimdeki Feralin linkini ayrıca `handleShortLink` ya da `handleDeepLink` ile işleyin. Üç çağrı da olay kimliği ya da `null` döner; sözleşme Android ve Swift SDK'larıyla aynıdır. Birim testlidir, gerçek cihazda ve gerçek FCM/APNs bildirimiyle sınanmadı.
 
 ### Ertelenmiş derin bağlantı (yalnız Android)
 

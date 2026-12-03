@@ -232,6 +232,9 @@ void UFeralinSubsystem::Initialize(FSubsystemCollectionBase& Collection)
 	Options.tracking_status = FeralinPlatform::MakeTrackingStatus();
 	Options.queue_protection = "none";
 	Options.install_code = ToUtf8(Settings->InstallCode);
+	// İşletim sistemi ve sürümü motorun bildirdiği değerdir; ilk açılış olayına eklenir (reklam ağına uygulama olayı gönderimi).
+	Options.os_name = FeralinPlatform::OsName();
+	Options.os_version = FeralinPlatform::OsVersion();
 
 	Game::Environment Env;
 	Env.now_ms = []() { return static_cast<std::int64_t>(FeralinInternal::NowEpochMs()); };

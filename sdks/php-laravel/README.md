@@ -20,7 +20,7 @@ Packagist yerine yerel kaynaktan kurmak isterseniz Composer iki paketi yerel pat
 # Laravel uygulamanızın dizininde (DEPO: deponun yolu)
 composer config repositories.feralin-php '{"type": "path", "url": "DEPO/sdks/php", "options": {"symlink": false}}'
 composer config repositories.feralin-laravel '{"type": "path", "url": "DEPO/sdks/php-laravel", "options": {"symlink": false}}'
-composer require feralin/feralin-php:0.1.0 feralin/feralin-laravel:0.1.0
+composer require feralin/feralin-php:0.2.0 feralin/feralin-laravel:0.1.1
 php artisan vendor:publish --tag=feralin-config
 ```
 

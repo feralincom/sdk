@@ -41,6 +41,11 @@ public sealed record TrackOptions
     public EventContext? Context { get; init; }
     /// <summary>O olayın son kullanıcısına ait izin; verilmezse istemcinin varsayılanı.</summary>
     public Consent? Consent { get; init; }
+    /// <summary>
+    /// Reklam ağı eşleşmesi için e-posta/telefon; yalnız <c>consent.advertising == true</c> iken kullanılır. Olaya yalnız özet
+    /// (<c>fr_user_data</c>) girer, düz değer hiçbir yere gitmez.
+    /// </summary>
+    public UserData? UserData { get; init; }
 }
 
 /// <summary>Kuyruğa alınan olayın özeti.</summary>

@@ -4,7 +4,7 @@ extends RefCounted
 ## HTTP isteğini feralin.gd atar; burası yalnız isteği üretir ve yanıtı yorumlar.
 
 const SDK_NAME := "feralin-godot"
-const SDK_VERSION := "0.2.0"
+const SDK_VERSION := "0.3.0"
 const PLATFORM := "godot"
 const SCHEMA_VERSION := 1
 
@@ -48,6 +48,7 @@ var log_warning: Callable = func(message: String) -> void: push_warning("[Ferali
 var dropped := 0
 
 const FeralinRules := preload("res://addons/feralin/feralin_rules.gd")
+const FeralinUserData := preload("res://addons/feralin/feralin_user_data.gd")
 const MAX_EVENT_CHARS := 256 * 1024
 const MARKER_FIRST_OPEN := "first_open_event_id"
 const MARKER_FIRST_OPEN_AT := "first_open_at_ms"
@@ -63,8 +64,15 @@ var session_timeout_sec := 1800.0
 var attribution_api_url := ""
 var project_id := ""
 var app_version := ""
+## Çocuklara yönelik uygulama (options["child_directed"]): reklam ölçümü ve kişiselleştirme izni her zaman kapalı sayılır (COPPA).
+var child_directed := false
 ## iOS ATT durumu için Callable: 0 belirsiz, 1 kısıtlı, 2 reddedildi, 3 izinli, 4 yok; geçersizse yalnız reklam izni sayılır.
 var tracking_status: Callable = Callable()
+## Kurulumun işletim sistemi (android, ios, windows, macos, linux, web…) ve sürümü: motorun bildirdiği değerler (options["os_name"],
+## options["os_version"]). İlk açılış olayına os_name ve os_version olarak eklenir; platform değeri (godot) işletim sistemini söylemez
+## ve sunucu reklam ağına uygulama olayını yalnız Android ve iOS kurulumundan gönderir. Kurala uymayan değer boş kalır, eklenmez.
+var os_name := ""
+var os_version := ""
 var error_options := {"sample_rate": 1.0, "max_per_minute": 10, "max_per_fingerprint_per_minute": 2, "max_message_length": 200, "max_frames": 12}
 var errors_suppressed := 0
 
@@ -84,6 +92,10 @@ var _install_id := ""
 
 var _consent := {"analytics": false, "advertising": false, "personalization": false, "session_replay": false}
 var _user_id := ""
+## E-posta/telefon özetleri (yalnız SHA-256); bellekte tutulur, diske yalnız reklam izinli olayın içinde girer.
+var _user_data_hashes: Dictionary = {}
+var _user_data_queued := false
+var _last_push_token := ""
 var _anonymous_id := ""
 var _session_id := ""
 var _queue: Array = []
@@ -95,6 +107,8 @@ var _not_before := 0.0
 var _server_not_before := 0.0
 var _event_name_re: RegEx = RegEx.create_from_string("^[a-z][a-z0-9_]*$")
 var _install_code_re: RegEx = RegEx.create_from_string("^[0-9A-HJKMNP-TV-Za-hjkmnp-tv-z _-]{10,16}$")
+var _os_name_re: RegEx = RegEx.create_from_string("^[a-z][a-z0-9_]{0,31}$")
+var _os_version_re: RegEx = RegEx.create_from_string("^[0-9][0-9A-Za-z._ -]{0,31}$")
 ## Kurulum eşleştirme kodu: izin verildikten sonra kuyruğa giren ilk olaya eklenir, sonra boşalır.
 var _pending_install_code := ""
 var _property_key_re: RegEx = RegEx.create_from_string("^[a-zA-Z][a-zA-Z0-9_]{0,63}$")
@@ -126,6 +140,12 @@ func configure(key: String, collect_url: String, options: Dictionary = {}) -> bo
 	attribution_api_url = String(options.get("attribution_api_url", "")).strip_edges().rstrip("/")
 	project_id = String(options.get("project_id", "")).strip_edges()
 	app_version = String(options.get("app_version", ""))
+	child_directed = bool(options.get("child_directed", false))
+	# Sunucudaki denetimle aynı: ad küçük harf, rakam ve alt çizgi; sürüm rakamla başlar; ikisi de en çok 32 karakter.
+	var given_os_name := String(options.get("os_name", "")).strip_edges().to_lower()
+	os_name = given_os_name if _os_name_re.search(given_os_name) != null else ""
+	var given_os_version := String(options.get("os_version", "")).strip_edges()
+	os_version = given_os_version if _os_version_re.search(given_os_version) != null else ""
 	# Kurulum eşleştirme kodu (panel "Kurulumu doğrula"): biçimi geçersizse yok sayılır.
 	var install_code := String(options.get("install_code", "")).strip_edges()
 	_pending_install_code = install_code if _install_code_re.search(install_code) != null else ""
@@ -163,7 +183,12 @@ func set_consent(consent: Dictionary) -> void:
 	for field in _consent:
 		var given: Variant = consent.get(field, false)
 		_consent[field] = given is bool and given
+	if child_directed:
+		_consent["advertising"] = false
+		_consent["personalization"] = false
 	_consent_decided = true
+	if not _advertising_allowed_now():
+		_user_data_hashes = {}
 	if not _consent["analytics"]:
 		_clear_queue()
 		_order = []
@@ -178,7 +203,42 @@ func set_consent(consent: Dictionary) -> void:
 		_install_id = ""
 	else:
 		_load_persisted()
+		if not _effective_advertising():
+			_strip_queued_attribution()
 	_on_consent_applied()
+
+
+## Reklam izni geri çekildiyse ya da verilmediyse bekleyen olay kanıt taşımaz (Android ve Flutter ile aynı kural): kuyruktaki ve gönderimi
+## bekleyen ilk açılış ve bağlantı açılışından fr_click, UTM ve Google tıklama kimlikleri silinir, izin bloğu güncel karara çekilir; yalnız
+## kanıt taşıyan follow-up olayı atılır. İlk açılış işareti yazılmış olduğu için olay silinmez. Disk kuyruğu aynı sırayla yeniden yazılır.
+func _strip_queued_attribution() -> void:
+	var consent := _consent.duplicate()
+	consent["advertising"] = false
+	var changed := false
+	var dropped_ids: Array = []
+	var lists: Array = [_pinned, _queue]
+	for list in lists:
+		for i in range(list.size() - 1, -1, -1):
+			var item: Dictionary = list[i]
+			var clean: Variant = FeralinRules.without_attribution(item["json"], consent)
+			if clean == null:
+				dropped_ids.append(item["id"])
+				list.remove_at(i)
+				changed = true
+			elif clean != item["json"]:
+				list[i] = {"id": item["id"], "json": clean, "size": String(clean).to_utf8_buffer().size()}
+				changed = true
+	if not changed:
+		return
+	if not dropped_ids.is_empty():
+		var gone := {}
+		for id in dropped_ids:
+			gone[String(id)] = true
+		_order = _order.filter(func(id: Variant) -> bool: return not gone.has(String(id)))
+	if store != null:
+		store.clear()
+		for item in _pinned + _queue:
+			store.add(item["id"], item["json"])
 
 
 func get_consent() -> Dictionary:
@@ -186,11 +246,18 @@ func get_consent() -> Dictionary:
 
 
 ## Varsayılan user_id; boş değer varsayılanı kaldırır. E-posta veya telefon vermeyin.
-func identify(user_id: String) -> void:
+## user_data isteğe bağlıdır ({"email", "phone"}): yalnız reklam ölçümü izni açıkken özetlenir ve fr_ sistem olayları dışındaki olaylara
+## fr_user_data olarak eklenir. İzin yoksa ya da child_directed açıksa hiçbir şey üretilmez (izin gelince yeniden çağırın). Kimlik
+## değişince, izin geri çekilince ve reset ile özet silinir.
+func identify(user_id: String, user_data: Dictionary = {}) -> void:
 	if user_id.length() > MAX_IDENTIFIER_LENGTH:
 		log_warning.call("geçersiz user_id yok sayıldı")
 		return
+	if user_id != _user_id:
+		_user_data_hashes = {}
 	_user_id = user_id
+	if not user_data.is_empty():
+		_user_data_hashes = FeralinUserData.hash_user_data(user_data) if not user_id.is_empty() and _advertising_allowed_now() else {}
 
 
 func set_anonymous_id(anonymous_id: String) -> void:
@@ -210,6 +277,7 @@ func set_session_id(session_id: String) -> void:
 ## Çıkış: varsayılan kimlikler ve kuyruk silinir.
 func reset() -> void:
 	_user_id = ""
+	_user_data_hashes = {}
 	_anonymous_id = ""
 	# Çıkışta oturum da yenilenir: sonraki hesap önceki oturumla bağlanmaz.
 	_session_id = new_ulid() if session_timeout_sec > 0.0 else ""
@@ -250,8 +318,15 @@ func track(event_name: String, properties: Dictionary = {}, options: Dictionary 
 		return {}
 
 	var props := _sanitize_properties(properties)
+	# Özet alanı yalnız SDK'nın ürettiği özeti taşır: oyunun aynı adla verdiği (düz olabilecek) değer düşer.
+	props.erase(FeralinUserData.PROPERTY)
 	if not _effective_advertising():
+		_user_data_hashes = {}
 		props.erase(CLICK_PROPERTY)
+		# Referrer'ın Google tıklama kimlikleri izinsiz atıf olayına girmez.
+		if event_name == "app_first_open" or event_name == "deep_link_opened":
+			for key in FeralinRules.GOOGLE_CLICK_ID_KEYS:
+				props.erase(key)
 	# Kod yalnız kuyruğa giren ilk olaya eklenir; olay erken reddedilirse bir sonrakine kalır.
 	var install_code := _pending_install_code
 	if not install_code.is_empty():
@@ -274,8 +349,14 @@ func track(event_name: String, properties: Dictionary = {}, options: Dictionary 
 		wire["user_id"] = user_id
 	if not session_id.is_empty():
 		wire["session_id"] = session_id
-	if not props.is_empty():
-		wire["properties"] = props
+	# Özet yalnız kimliği bildirilen kullanıcının olayına ve 100 özellik sınırı içinde eklenir; dönüş değerinde yer almaz.
+	var wire_props := props
+	var with_hashes := not _user_data_hashes.is_empty() and user_id == _user_id and not event_name.begins_with("fr_") and props.size() < MAX_PROPERTIES
+	if with_hashes:
+		wire_props = props.duplicate()
+		wire_props[FeralinUserData.PROPERTY] = _user_data_hashes.duplicate()
+	if not wire_props.is_empty():
+		wire["properties"] = wire_props
 	var context := _clean_context(options.get("context"))
 	if not context.is_empty():
 		wire["context"] = context
@@ -294,6 +375,8 @@ func track(event_name: String, properties: Dictionary = {}, options: Dictionary 
 
 	_queue.append({"id": event_id, "json": json, "size": size})
 	_order.append(event_id)
+	if with_hashes:
+		_user_data_queued = true
 	if not install_code.is_empty():
 		_pending_install_code = ""
 	if store != null and json.length() <= MAX_EVENT_CHARS:
@@ -323,6 +406,11 @@ func server_wait_active() -> bool:
 
 ## Gönderilecek sonraki isteği üretir: {url, headers, body, size}; yoksa boş sözlük. Yanıt gelene kadar batch sabit kalır.
 func next_request() -> Dictionary:
+	# ATT reddi olay kuyruktayken gelmiş olabilir: özet izin olmadan gönderilmez.
+	if _user_data_queued and not _effective_advertising():
+		_user_data_hashes = {}
+		_user_data_queued = false
+		_strip_queued_attribution()
 	if _pinned.is_empty():
 		var count := 0
 		var bytes := 0
@@ -471,6 +559,8 @@ func _load_persisted() -> void:
 	var invalid: Array = []
 	for row in store.load_events():
 		var payload: String = row["payload"]
+		if payload.contains("\"fr_user_data\""):
+			_user_data_queued = true
 		if payload.length() > MAX_EVENT_CHARS:
 			invalid.append(row["id"])
 		elif not known.has(row["id"]):
@@ -552,6 +642,26 @@ func set_user_properties(properties: Dictionary) -> Dictionary:
 	if props.is_empty():
 		return _reject("fr_user_properties")
 	return track("fr_user_properties", props)
+
+
+## Push belirteci (kaldırma ölçümü): fr_push_token. Android'de FCM kayıt belirteci, iOS'ta APNs cihaz belirtecinin onaltılı yazımı (20-4096
+## karakter; harf, rakam ve : _ - . =). Aynı belirteç bu süreçte ikinci kez gönderilmez; geçersizse ya da izin yoksa boş sözlük.
+func set_push_token(token: String) -> Dictionary:
+	var value := FeralinRules.push_token(token)
+	if value.is_empty():
+		return _reject("fr_push_token")
+	if value == _last_push_token:
+		return {}
+	var tracked := track("fr_push_token", {"push_token": value})
+	if not tracked.is_empty():
+		_last_push_token = value
+	return tracked
+
+
+## Push bildirimine dokunarak açılış (fr_push_open): yalnız utm_* ve fr_push_id taşınır; kaldırma ölçümü bildirimi açılış sayılmaz.
+func track_push_open(data: Dictionary) -> Dictionary:
+	var props: Variant = FeralinRules.push_open_properties(data)
+	return {} if props == null else track("fr_push_open", props)
 
 
 ## Oyun olayı: props null ise (sözleşme dışı) üretilmez. Kurallar feralin_rules.gd içindedir.
@@ -823,7 +933,8 @@ func _complete_first_open(at: float, has: bool, raw: String) -> void:
 		_first_open_started = false
 		return
 	var advertising := _effective_advertising()
-	var referrer := FeralinRules.parse_attribution_query(raw) if advertising and has else {}
+	# Google Ads tıklama kimlikleri (gclid, gbraid, wbraid) yalnız Play referrer'ından okunur.
+	var referrer := FeralinRules.parse_attribution_query(raw, true) if advertising and has else {}
 	var props := {}
 	if advertising and not referrer.is_empty() and not FeralinRules.attribution_is_empty(referrer) and not FeralinRules.attribution_is_play_organic(referrer):
 		props["attribution_source"] = "play_install_referrer"
@@ -833,6 +944,11 @@ func _complete_first_open(at: float, has: bool, raw: String) -> void:
 		FeralinRules.attribution_write(_link_evidence, props)
 	else:
 		props["attribution_source"] = "none"
+	# İşletim sistemi ve sürümü kişisel veri ya da atıf kanıtı değildir: reklam izninden bağımsız eklenir.
+	if os_name != "":
+		props["os_name"] = os_name
+	if os_version != "":
+		props["os_version"] = os_version
 	var tracked := track("app_first_open", props, {"occurred_at": at})
 	if tracked.is_empty():
 		_first_open_started = false
@@ -850,7 +966,7 @@ func _complete_follow_up(has: bool, raw: String) -> void:
 	_follow_up_started = false
 	if not _consent["analytics"] or not _effective_advertising():
 		return
-	var referrer := FeralinRules.parse_attribution_query(raw) if has else {}
+	var referrer := FeralinRules.parse_attribution_query(raw, true) if has else {}
 	if referrer.is_empty() or FeralinRules.attribution_is_empty(referrer) or FeralinRules.attribution_is_play_organic(referrer):
 		store.put_marker(MARKER_REFERRER_CHECKED, "1")
 		return

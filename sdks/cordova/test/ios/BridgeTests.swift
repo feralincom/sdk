@@ -41,8 +41,8 @@ final class BridgeTests: XCTestCase {
 
     func testRejectsSecretKeyAndMissingFields() {
         let (bridge, _) = makeBridge()
-        XCTAssertFalse(bridge.initialize(["projectKey": "sk_live_123456", "collectUrl": "https://c.example.com"], sdkName: "t", sdkVersion: "1"))
-        XCTAssertFalse(bridge.initialize(["projectKey": "pk_test_123456"], sdkName: "t", sdkVersion: "1"))
+        XCTAssertFalse(bridge.initialize(["projectKey": "sk_live_123456", "collectUrl": "https://c.example.com"], sdkName: "t", sdkVersion: "1", platform: .cordova))
+        XCTAssertFalse(bridge.initialize(["projectKey": "pk_test_123456"], sdkName: "t", sdkVersion: "1", platform: .cordova))
     }
 
     func testUninitializedBridgeReturnsSafeDefaults() async {
@@ -59,7 +59,7 @@ final class BridgeTests: XCTestCase {
 
     func testTrackFirstOpenRevenueAndConsentFlow() async {
         let (bridge, defaults) = makeBridge()
-        XCTAssertTrue(bridge.initialize(config(), sdkName: "cordova-plugin-feralin", sdkVersion: "0.1.0"))
+        XCTAssertTrue(bridge.initialize(config(), sdkName: "cordova-plugin-feralin", sdkVersion: "0.1.0", platform: .cordova))
         let eventID = await bridge.track("level_up", properties: ["level": NSNumber(value: 3)])
         XCTAssertNotNil(eventID)
         let screen = await bridge.screen("home", properties: nil)
@@ -79,6 +79,10 @@ final class BridgeTests: XCTestCase {
         XCTAssertEqual(status["initialized"] as? Bool, true)
         XCTAssertEqual(status["sdk"] as? String, "cordova-plugin-feralin")
         XCTAssertEqual(status["queued"] as? Int, 4)
+        // Kuyruktaki bütün olaylar sarmalayıcının platformunu taşır.
+        let queued = FeralinDiskStore(directory: FeralinClient.defaultStorageDirectory()!).loadQueue(limit: 100)
+        let platforms = queued.map { (try? JSONSerialization.jsonObject(with: Data($0.raw.utf8)) as? [String: Any])?["platform"] as? String }
+        XCTAssertEqual(platforms, Array(repeating: "cordova", count: 4))
 
         let deferred = await bridge.consumeDeferredDeepLink()
         XCTAssertEqual(deferred["status"] as? String, "not_configured")
@@ -99,15 +103,25 @@ final class BridgeTests: XCTestCase {
 
     func testFirstOpenSkippedWithoutConsentIsNotRemembered() async {
         let (bridge, defaults) = makeBridge()
-        XCTAssertTrue(bridge.initialize(config(consent: nil), sdkName: "t", sdkVersion: "1"))
+        XCTAssertTrue(bridge.initialize(config(consent: nil), sdkName: "t", sdkVersion: "1", platform: .cordova))
         let first = await bridge.trackFirstOpen([:])
         XCTAssertEqual(first["status"] as? String, "skipped")
         XCTAssertFalse(defaults.bool(forKey: FeralinBridge.firstOpenKey))
     }
 
+    func testCapacitorPlatformReachesQueue() async {
+        let (bridge, _) = makeBridge()
+        XCTAssertTrue(bridge.initialize(config(), sdkName: "@feralin/capacitor", sdkVersion: "0.1.0", platform: .capacitor))
+        let id = await bridge.track("level_up", properties: nil)
+        let store = FeralinDiskStore(directory: FeralinClient.defaultStorageDirectory()!)
+        let event = store.loadQueue(limit: 100).first { $0.id == id }
+        XCTAssertEqual(event?.raw.contains("\"platform\":\"capacitor\""), true)
+        _ = await bridge.setConsent(["analytics": false])
+    }
+
     func testUniversalLinkDestination() async {
         let (bridge, _) = makeBridge()
-        XCTAssertTrue(bridge.initialize(config(), sdkName: "t", sdkVersion: "1"))
+        XCTAssertTrue(bridge.initialize(config(), sdkName: "t", sdkVersion: "1", platform: .cordova))
         let open = await bridge.handleUniversalLink("https://example.com/urun/42?renk=mavi")
         XCTAssertEqual(open["destination"] as? String, "/urun/42?renk=mavi")
         XCTAssertEqual(open["hasClickId"] as? Bool, false)

@@ -405,9 +405,17 @@ public object Feralin {
     @JvmStatic
     public fun clearGlobalProperties(): Unit = guarded(Unit) { engine?.clearGlobalProperties() }
 
-    /** Uygulamanın kendi kullanıcı kimliği (≤128 karakter). E-posta veya telefon gibi PII verilmemelidir. */
+    /**
+     * Uygulamanın kendi kullanıcı kimliği (≤128 karakter). [userId] olarak e-posta veya telefon gibi PII verilmemelidir.
+     *
+     * [userData] isteğe bağlıdır: e-posta/telefon cihazda özetlenir ve yalnız özet, `fr_` sistem olayları dışındaki olaylara
+     * `fr_user_data` olarak eklenir. Yalnız reklam ölçümü izni açıkken çalışır; izin yoksa, izin süresi dolduysa ya da
+     * `childDirected` açıksa hiçbir şey üretilmez (izin sonradan verilirse yeniden çağrılmalıdır). Özet bellekte tutulur; izin geri
+     * çekilince, kullanıcı değişince ve [reset] ile silinir.
+     */
     @JvmStatic
-    public fun identify(userId: String): Unit = guarded(Unit) { engine?.identify(userId) }
+    @JvmOverloads
+    public fun identify(userId: String, userData: UserData? = null): Unit = guarded(Unit) { engine?.identify(userId, userData) }
 
     /** Çıkışta çağrılır: oturum ve anonim kimlik yenilenir, kuyruk silinir. */
     @JvmStatic

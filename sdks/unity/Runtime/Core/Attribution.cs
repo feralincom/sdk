@@ -19,11 +19,15 @@ namespace Feralin.Unity
     }
 
     /// <summary>
-    /// Referrer veya URL'den alınmasına izin verilen tek veri: <c>fr_click</c> ve standart <c>utm_*</c>. Bilinmeyen parametre okunmaz ve
-    /// hiçbir yerde saklanmaz. Kurallar Android SDK'daki <c>AttributionParams</c> ile aynıdır.
+    /// Referrer veya URL'den alınmasına izin verilen tek veri: <c>fr_click</c>, standart <c>utm_*</c> ve yalnız Play Install Referrer'dan
+    /// Google Ads tıklama kimlikleri (<c>gclid</c>, <c>gbraid</c>, <c>wbraid</c>). Bilinmeyen parametre okunmaz ve hiçbir yerde saklanmaz.
+    /// Kurallar Android SDK'daki <c>AttributionParams</c> ile aynıdır.
     /// </summary>
     public sealed class AttributionParams
     {
+        // Statik alanlar yazılış sırasıyla kurulur: Empty'den önce gelmeli.
+        private static readonly IReadOnlyDictionary<string, string> NoGoogleClickIds = new Dictionary<string, string>(StringComparer.Ordinal);
+
         /// <summary>Boş küme.</summary>
         public static readonly AttributionParams Empty = new AttributionParams(null, new Dictionary<string, string>(), null);
 
@@ -40,12 +44,88 @@ namespace Feralin.Unity
         private static readonly Regex FrClickPattern = new Regex("^[A-Za-z0-9._~-]{1,256}$", RegexOptions.CultureInvariant);
         private static readonly HashSet<string> UtmKeys = new HashSet<string>(StringComparer.Ordinal) { "utm_source", "utm_medium", "utm_campaign", "utm_term", "utm_content" };
 
-        internal AttributionParams(string frClick, IReadOnlyDictionary<string, string> utm, string deepLinkPath, string source = AttributionSource.PlayInstallReferrer)
+        /// <summary>Google Ads tıklama kimlikleri; ad ve desen toplayıcıdaki reklam ağı eşleştirme kimlikleriyle aynıdır.</summary>
+        internal static readonly string[] GoogleClickIdKeys = { "gclid", "gbraid", "wbraid" };
+
+        /// <summary>
+        /// Reklam ölçümü izni kalktığında bekleyen olayı kanıtsız hale getirir (Android <c>EventJson.withoutAttribution</c>, Flutter
+        /// <c>withoutAttribution</c> ile aynı kural). İlk açılış ve bağlantı açılışı sayılmaya devam eder: <c>fr_click</c>, UTM, Google tıklama
+        /// kimlikleri ve <c>first_open_at</c> silinir, <c>attribution_source</c> <c>none</c> olur, izin bloğu güncel karara çekilir. Yalnız kanıt
+        /// taşıyan follow-up olayının başka içeriği yoktur: <c>null</c> döner ve atılır. Çözülemeyen gövde kanıt taşıyabileceği için de <c>null</c>.
+        /// Öteki olaylardan yalnız <c>fr_click</c> düşer.
+        /// </summary>
+        internal static string WithoutAttribution(string payload, IReadOnlyDictionary<string, object> consent)
+        {
+            Dictionary<string, object> root;
+            try
+            {
+                root = MiniJson.Parse(payload) as Dictionary<string, object>;
+            }
+            catch (FormatException)
+            {
+                return null;
+            }
+            if (root == null)
+            {
+                return null;
+            }
+            var properties = root.TryGetValue("properties", out var raw) ? raw as Dictionary<string, object> : null;
+            if (properties != null && properties.TryGetValue("consent_followup", out var followup) && followup is bool isFollowup && isFollowup)
+            {
+                return null;
+            }
+            var name = root.TryGetValue("event_name", out var rawName) ? rawName as string : null;
+            var attributionEvent = name == FeralinClient.FirstOpenEventName || name == FeralinClient.DeepLinkEventName;
+            if (!attributionEvent && (properties == null || (!properties.ContainsKey(FrClickKey) && !properties.ContainsKey(UserDataHash.PropertyName) && !properties.ContainsKey(FeralinClient.AdvertisingIdProperty))))
+            {
+                return payload;
+            }
+            if (properties != null)
+            {
+                properties.Remove(FrClickKey);
+                properties.Remove(UserDataHash.PropertyName);
+                properties.Remove(FeralinClient.AdvertisingIdProperty);
+                if (attributionEvent)
+                {
+                    foreach (var key in UtmKeys)
+                    {
+                        properties.Remove(key);
+                    }
+                    foreach (var key in GoogleClickIdKeys)
+                    {
+                        properties.Remove(key);
+                    }
+                    properties.Remove("first_open_at");
+                    if (properties.ContainsKey("attribution_source"))
+                    {
+                        properties["attribution_source"] = AttributionSource.None;
+                    }
+                }
+                if (properties.Count == 0)
+                {
+                    root.Remove("properties");
+                }
+            }
+            if (attributionEvent)
+            {
+                var block = new Dictionary<string, object>(StringComparer.Ordinal);
+                foreach (var entry in consent)
+                {
+                    block[entry.Key] = entry.Value;
+                }
+                root["consent"] = block;
+            }
+            return MiniJson.Write(root);
+        }
+        private static readonly Regex GoogleClickIdPattern = new Regex("^[A-Za-z0-9._~-]{4,512}$", RegexOptions.CultureInvariant);
+
+        internal AttributionParams(string frClick, IReadOnlyDictionary<string, string> utm, string deepLinkPath, string source = AttributionSource.PlayInstallReferrer, IReadOnlyDictionary<string, string> googleClickIds = null)
         {
             FrClick = frClick;
             Utm = utm;
             DeepLinkPath = deepLinkPath;
             Source = source;
+            GoogleClickIds = googleClickIds ?? NoGoogleClickIds;
         }
 
         /// <summary>Feralin link tıklama kimliği.</summary>
@@ -56,17 +136,20 @@ namespace Feralin.Unity
         public string DeepLinkPath { get; }
         /// <summary>Yönlendiricinin okunduğu mağaza; olayın <c>attribution_source</c> değeri olur.</summary>
         public string Source { get; }
+        /// <summary>Google Ads uygulama kampanyasının Play referrer'ına koyduğu tıklama kimlikleri; yalnız Play bağlamında dolar. Loglanmaz.</summary>
+        public IReadOnlyDictionary<string, string> GoogleClickIds { get; }
 
         /// <summary>Aynı kanıt, başka kaynak adıyla (ör. AppGallery'den okunan yönlendirici).</summary>
-        internal AttributionParams WithSource(string source) => new AttributionParams(FrClick, Utm, DeepLinkPath, source);
+        internal AttributionParams WithSource(string source) => new AttributionParams(FrClick, Utm, DeepLinkPath, source, GoogleClickIds);
 
         /// <summary>Kanıt yok.</summary>
-        public bool IsEmpty => FrClick == null && Utm.Count == 0;
+        public bool IsEmpty => FrClick == null && Utm.Count == 0 && GoogleClickIds.Count == 0;
 
-        /// <summary>Play'in tıklama yokken döndürdüğü varsayılan (<c>organic</c> / <c>(not set)</c>) kanıt sayılmaz.</summary>
+        /// <summary>Play'in tıklama yokken döndürdüğü varsayılan (<c>organic</c> / <c>(not set)</c>) kanıt sayılmaz; Google tıklama kimliği kanıttır.</summary>
         public bool IsPlayOrganicDefault =>
-            FrClick == null && ((Utm.TryGetValue("utm_medium", out var medium) && string.Equals(medium, "organic", StringComparison.OrdinalIgnoreCase))
-                || (Utm.TryGetValue("utm_source", out var source) && source == "(not set)"));
+            FrClick == null && GoogleClickIds.Count == 0
+                && ((Utm.TryGetValue("utm_medium", out var medium) && string.Equals(medium, "organic", StringComparison.OrdinalIgnoreCase))
+                    || (Utm.TryGetValue("utm_source", out var source) && source == "(not set)"));
 
         /// <summary>Kanıtı olay özelliklerine yazar.</summary>
         public void WriteTo(IDictionary<string, object> target)
@@ -79,10 +162,20 @@ namespace Feralin.Unity
             {
                 target[pair.Key] = pair.Value;
             }
+            foreach (var pair in GoogleClickIds)
+            {
+                target[pair.Key] = pair.Value;
+            }
         }
 
         /// <summary><c>a=b&amp;c=d</c> dizgisini izin listesiyle ayrıştırır; bozuk kodlanmış parça yok sayılır, aynı anahtarın ilk değeri geçerlidir.</summary>
-        public static AttributionParams ParseQuery(string raw)
+        public static AttributionParams ParseQuery(string raw) => ParseQuery(raw, false);
+
+        /// <summary>
+        /// <paramref name="googleClickIds"/> yalnız Play Install Referrer için açılır: Google Ads kimliği yalnız Play'in referrer'ında anlamlıdır;
+        /// AppGallery referrer'ında ve derin bağlantı adresinde okunmaz.
+        /// </summary>
+        internal static AttributionParams ParseQuery(string raw, bool googleClickIds)
         {
             if (string.IsNullOrWhiteSpace(raw))
             {
@@ -93,6 +186,8 @@ namespace Feralin.Unity
             string frClick = null;
             string deepLink = null;
             var utm = new Dictionary<string, string>(StringComparer.Ordinal);
+            var google = new Dictionary<string, string>(StringComparer.Ordinal);
+            var seenGoogle = new HashSet<string>(StringComparer.Ordinal);
             foreach (var pair in text.Split('&'))
             {
                 var eq = pair.IndexOf('=');
@@ -101,11 +196,25 @@ namespace Feralin.Unity
                     continue;
                 }
                 var key = Decode(pair.Substring(0, eq));
-                if (key == null || (key != FrClickKey && key != FrDeepLinkKey && !UtmKeys.Contains(key)))
+                if (key == null)
+                {
+                    continue;
+                }
+                var isGoogle = googleClickIds && Array.IndexOf(GoogleClickIdKeys, key) >= 0;
+                if (key != FrClickKey && key != FrDeepLinkKey && !UtmKeys.Contains(key) && !isGoogle)
                 {
                     continue;
                 }
                 var value = Decode(pair.Substring(eq + 1))?.Trim();
+                if (isGoogle)
+                {
+                    // Web SDK ile aynı: aynı anahtarın ilk değeri geçerlidir; boş ya da desene uymayan ilk değer düşer.
+                    if (seenGoogle.Add(key) && value != null && GoogleClickIdPattern.IsMatch(value))
+                    {
+                        google[key] = value;
+                    }
+                    continue;
+                }
                 if (string.IsNullOrEmpty(value))
                 {
                     continue;
@@ -130,7 +239,7 @@ namespace Feralin.Unity
                 }
             }
             // Yol tıklama kimliğiyle birlikte gelir; kimliksiz değer Feralin linkinden gelmemiştir.
-            return new AttributionParams(frClick, utm, frClick != null ? deepLink : null);
+            return new AttributionParams(frClick, utm, frClick != null ? deepLink : null, AttributionSource.PlayInstallReferrer, google);
         }
 
         internal static bool IsValidDeepLinkPath(string path)

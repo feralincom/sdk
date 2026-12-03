@@ -8,11 +8,15 @@ import 'core/queue_cipher.dart';
 
 /// Yerel uygulama bilgisi. Cihaz modeli, işletim sistemi sürümü veya donanım kimliği taşımaz.
 class NativeAppInfo {
-  const NativeAppInfo({this.version, this.build, this.timezone});
+  const NativeAppInfo({this.version, this.build, this.timezone, this.osVersion});
 
   final String? version;
   final String? build;
   final String? timezone;
+
+  /// İşletim sistemi sürümü (Android `Build.VERSION.RELEASE`, iOS `UIDevice.systemVersion`). Yalnız ilk açılış olayına `os_version` olarak
+  /// girer (reklam ağına uygulama olayı için); her olaya eklenmez. Eski yerel eklentide `null`.
+  final String? osVersion;
 }
 
 /// Yerel eklentiye (`com.feralin/flutter`) `encryptQueue` ve `decryptQueue` çağrıları atar. Kanal kayıtlı değilse ya da yerel taraf
@@ -98,6 +102,9 @@ abstract class PlatformBridge {
 
   /// Uygulama emülatörde mi (yalnız Android, sezgisel); bilinmiyorsa `null`.
   Future<bool?> isEmulator();
+
+  /// Google reklam kimliği (yalnız Android); kütüphane ya da izin yoksa veya kullanıcı kapattıysa `null`.
+  Future<String?> advertisingId();
 }
 
 /// Android: yerel eklenti (`FeralinFlutterPlugin`) üzerinden Play Install Referrer ve App Links.
@@ -131,7 +138,10 @@ class AndroidPlatformBridge implements PlatformBridge {
     final result = await _channel.invokeMethod<Map<Object?, Object?>>(
       'readInstallReferrer',
     );
-    final play = result == null ? null : AttributionParams.fromMap(result);
+    // Google Ads tıklama kimlikleri (`gclid`, `gbraid`, `wbraid`) yalnız Play okumasında kabul edilir; AppGallery'de anlamsızdır.
+    final play = result == null
+        ? null
+        : AttributionParams.fromMap(result, googleClickIds: true);
     if (play != null && !play.isEmpty && !play.isPlayOrganicDefault) {
       return play;
     }
@@ -167,6 +177,7 @@ class AndroidPlatformBridge implements PlatformBridge {
       version: result?['version'] as String?,
       build: result?['build'] as String?,
       timezone: result?['timezone'] as String?,
+      osVersion: result?['os_version'] as String?,
     );
   }
 
@@ -227,6 +238,16 @@ class AndroidPlatformBridge implements PlatformBridge {
       return null;
     }
   }
+
+  /// Yerel eklenti kimliği yansımayla okur (Play Services kütüphanesi uygulamada yoksa `null`); eski eklentide kanal yoksa `null`.
+  @override
+  Future<String?> advertisingId() async {
+    try {
+      return await _channel.invokeMethod<String>('getAdvertisingId');
+    } on MissingPluginException {
+      return null;
+    }
+  }
 }
 
 /// iOS: yerel kod yoktur. Referrer yoktur (`none`); evrensel bağlantıyı uygulama `handleDeepLink` ile verir.
@@ -253,7 +274,16 @@ class IosPlatformBridge implements PlatformBridge {
   Future<AttributionParams?> readInstallReferrer() async => null;
 
   @override
-  Future<NativeAppInfo> appInfo() async => const NativeAppInfo();
+  Future<NativeAppInfo> appInfo() async {
+    // Eski yerel eklentide kanal yoktur ya da yöntem tanımsızdır: sürüm bildirilmez, olay yine gider.
+    try {
+      return NativeAppInfo(osVersion: await _channel.invokeMethod<String>('getOsVersion'));
+    } on MissingPluginException {
+      return const NativeAppInfo();
+    } on PlatformException {
+      return const NativeAppInfo();
+    }
+  }
 
   @override
   Future<String?> initialLink() async => null;
@@ -289,4 +319,8 @@ class IosPlatformBridge implements PlatformBridge {
   /// iOS'ta emülatör işareti üretilmez.
   @override
   Future<bool?> isEmulator() async => null;
+
+  /// SDK AdSupport'a bağlanmaz: IDFA yalnız uygulamanın `advertisingIdProvider` okuyucusundan gelir.
+  @override
+  Future<String?> advertisingId() async => null;
 }

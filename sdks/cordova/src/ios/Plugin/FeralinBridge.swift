@@ -35,8 +35,9 @@ final class FeralinBridge: @unchecked Sendable {
 
     // MARK: - Başlatma
 
-    /// `true`: SDK etkin. İkinci çağrı yok sayılır ve mevcut durumu döner.
-    func initialize(_ config: [String: Any], sdkName: String, sdkVersion: String) -> Bool {
+    /// `true`: SDK etkin. İkinci çağrı yok sayılır ve mevcut durumu döner. `platform` olayın `platform` alanıdır; işletim sistemini
+    /// ilk açılıştaki `os_name` söyler.
+    func initialize(_ config: [String: Any], sdkName: String, sdkVersion: String, platform: SDKIdentity.WrapperPlatform) -> Bool {
         lock.lock()
         defer { lock.unlock() }
         if client != nil { return true }
@@ -58,7 +59,7 @@ final class FeralinBridge: @unchecked Sendable {
             batchSize: Self.integer(config["batchSize"]).map { min($0, FeralinClient.maxBatchSize) } ?? FeralinClient.defaultBatchSize,
             queueLimit: Self.integer(config["queueLimit"]) ?? FeralinClient.defaultQueueLimit,
             attribution: attribution,
-            sdk: SDKIdentity(name: sdkName, version: sdkVersion),
+            sdk: SDKIdentity(name: sdkName, version: sdkVersion, platform: platform),
             storageDirectory: FeralinClient.defaultStorageDirectory(),
             sessionTimeout: (Self.number(config["sessionTimeoutMs"]).map { $0 / 1000 }) ?? FeralinClient.defaultSessionTimeout,
             installCode: config["installCode"] as? String,
@@ -103,10 +104,15 @@ final class FeralinBridge: @unchecked Sendable {
         return true
     }
 
-    func identify(_ userID: String) async -> Bool {
+    /// `userData` düz e-posta/telefondur; yalnız çekirdeğe geçer, özet orada reklam ölçümü izniyle üretilir. Loglanmaz ve saklanmaz.
+    func identify(_ userID: String, userData: [String: Any]? = nil) async -> Bool {
         guard let client = current else { return false }
         do {
-            try await client.identify(userID)
+            if let userData {
+                try await client.identify(userID, userData: UserData(email: userData["email"] as? String, phone: userData["phone"] as? String))
+            } else {
+                try await client.identify(userID)
+            }
             return true
         } catch {
             return false
@@ -233,6 +239,14 @@ final class FeralinBridge: @unchecked Sendable {
     func setPushToken(_ hex: String) async -> String? {
         guard let client = current, let data = Self.data(fromHex: hex) else { return nil }
         return try? await client.setPushToken(data)?.eventID
+    }
+
+    /// Bildirim verisi; yalnız çekirdeğin kapalı listesindeki dizgi alanları okunur.
+    func trackPushOpen(_ data: Any?) async -> String? {
+        guard let client = current, let map = data as? [String: Any] else { return nil }
+        var userInfo: [AnyHashable: Any] = [:]
+        for (key, value) in map { userInfo[key] = value }
+        return try? await client.trackPushOpen(userInfo: userInfo)?.eventID
     }
 
     func installIdentifier() async -> String? {

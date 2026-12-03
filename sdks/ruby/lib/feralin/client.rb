@@ -9,6 +9,7 @@ require_relative "profile"
 require_relative "revenue"
 require_relative "transport"
 require_relative "ulid"
+require_relative "user_data"
 require_relative "version"
 
 module Feralin
@@ -124,7 +125,7 @@ module Feralin
     # Satın alma ya da abonelik beyanı (`feralin_purchase`). İstemci beyanıdır: sunucu satırı yalnız makbuz doğrulayıcısı onaylarsa
     # REAL_VERIFIED sayar, aksi hâlde ESTIMATED kalır; `verified` alanı hiçbir zaman gönderilmez. amount_minor küçük birimde satır
     # toplamıdır (49,99 TL için 4999). Sözleşme dışı girdide InvalidEventError fırlatır; izin yoksa nil döner.
-    # Diğer anahtar sözcükler track ile aynıdır (user_id, anonymous_id, session_id, occurred_at, context, consent).
+    # Diğer anahtar sözcükler track ile aynıdır (user_id, anonymous_id, session_id, occurred_at, context, consent, user_data).
     def track_revenue(transaction_id, amount_minor, currency, product_id: nil, quantity: 1, purchase_type: "purchase",
                       receipt: nil, properties: nil, **options)
       props = Revenue.properties(transaction_id: transaction_id, amount_minor: amount_minor, currency: currency,
@@ -189,8 +190,10 @@ module Feralin
     # Olayı doğrular, UTP v1 biçimine çevirir ve kuyruğa ekler; ağ çağrısı yapmaz. İzin yoksa olay üretilmez ve nil döner.
     # Doğrulama hatasında InvalidEventError, kapalı istemcide ClientClosedError fırlatır.
     # consent: bu olay için izin (çok kullanıcılı sunucuda her isteğin kendi izni).
+    # user_data: { email:, phone: } reklam ağı eşleşmesi içindir (telefon ülke koduyla, `+90…`) ve yalnız reklam ölçümü izniyle
+    # kullanılır: değer bu süreçte SHA-256 ile özetlenir, olaya yalnız özet (`fr_user_data`) girer.
     def track(event_name, properties = nil, user_id: nil, anonymous_id: nil, session_id: nil, occurred_at: nil,
-              context: nil, consent: nil)
+              context: nil, consent: nil, user_data: nil)
       ensure_current_process
       closed, base_consent, opted_out, default_user = @lock.synchronize { [@closed, @consent, @opted_out, @user_id] }
       raise ClientClosedError, "istemci kapatıldı" if closed
@@ -209,6 +212,7 @@ module Feralin
         props.delete(Events::ATTRIBUTION_CLICK_PROPERTY)
         props = nil if props.empty?
       end
+      props = with_user_data(name, props, effective, user_data)
       uid = Events.validate_identifier(user_id, "user_id") || default_user
       aid = Events.validate_identifier(anonymous_id, "anonymous_id")
       sid = Events.validate_identifier(session_id, "session_id")
@@ -290,6 +294,17 @@ module Feralin
     end
 
     private
+
+    # E-posta/telefon özeti yalnız SDK'nın kendi hesabıdır (çağıranın aynı adla verdiği değer düşer); yalnız reklam izniyle, `fr_`
+    # sistem olayları dışında ve şemanın 100 özellik sınırı içinde eklenir.
+    def with_user_data(name, props, consent, user_data)
+      props&.delete(UserData::PROPERTY)
+      props = nil if props && props.empty?
+      return props unless consent.advertising && !name.start_with?("fr_") && (props.nil? || props.length < Events::MAX_PROPERTIES)
+
+      hashed = UserData.digest(user_data)
+      hashed ? (props || {}).merge(UserData::PROPERTY => hashed) : props
+    end
 
     def parse_collect_url(collect_url)
       text = collect_url.to_s.strip

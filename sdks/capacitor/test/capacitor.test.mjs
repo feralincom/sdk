@@ -112,6 +112,19 @@ test("ilk açılış, mağaza, derin bağlantı ve push belirteci sonuçları no
   assert.equal(feralin.isUninstallCheck({ fr_uninstall_check: "0" }), false);
 });
 
+test("identify e-posta ve telefonu yalnız yerel katmana verir; trackPushOpen yalnız dizgi alanları taşır", async () => {
+  const { native, calls } = fakeNative({ identify: { ok: true }, trackPushOpen: { eventId: "po1" } });
+  const feralin = createFeralin(native);
+  assert.equal(await feralin.identify("uye-1", { email: "ayse@example.com", phone: 5, baska: "x" }), true);
+  assert.deepEqual(calls.at(-1), { method: "identify", options: { userId: "uye-1", userData: { email: "ayse@example.com" } } });
+  assert.equal(await feralin.identify("uye-1"), true);
+  assert.deepEqual(calls.at(-1).options, { userId: "uye-1" });
+  assert.equal(await feralin.identify("", { email: "ayse@example.com" }), false);
+  assert.equal(await feralin.trackPushOpen({ utm_campaign: "bahar", badge: 3, fr_push_id: "p1" }), "po1");
+  assert.deepEqual(calls.at(-1).options, { data: { utm_campaign: "bahar", fr_push_id: "p1" } });
+  assert.equal(await feralin.trackPushOpen(null), null);
+});
+
 // --- Web yedeği ---
 
 function fakeWebSdk() {
@@ -174,6 +187,20 @@ test("web yedeği: çağrılar Web SDK'ya gider, uygulamaya özgü yetenekler no
   assert.equal(await feralin.track("after_opt_out"), null);
 });
 
+test("web yedeği: e-posta/telefon özeti yalnız reklam izniyle ve çocuk kipi kapalıyken üretilir", async () => {
+  const run = async (consent, extra = {}) => {
+    const { sdk } = fakeWebSdk();
+    const seen = [];
+    const feralin = createFeralin(createWebNative(async () => sdk, async () => ({ identify: async (_client, userId, input) => { seen.push([userId, input]); return true; } })));
+    await feralin.initialize({ ...validConfig, consent, ...extra });
+    assert.equal(await feralin.identify("u1", { email: "ayse@example.com" }), true);
+    return seen;
+  };
+  assert.deepEqual(await run({ analytics: true, advertising: true }), [["u1", { email: "ayse@example.com" }]]);
+  assert.deepEqual(await run({ analytics: true }), []);
+  assert.deepEqual(await run({ analytics: true, advertising: true }, { childDirected: true }), []);
+});
+
 test("web yedeği: Web SDK'nın reddettiği yapılandırma false döner", async () => {
   const { sdk } = fakeWebSdk();
   const native = createWebNative(async () => sdk);
@@ -199,6 +226,26 @@ test("web yedeği gerçek @feralin/web derlemesiyle çalışır (ağ çağrısı
   assert.equal((await feralin.getStatus()).queued, 0);
 });
 
+const webUserData = join(root, "../../packages/sdk-web/dist/feralin-userdata.mjs");
+test("web yedeği gerçek @feralin/web/user-data derlemesiyle ortak vektörün özetini kuyruğa yazar", { skip: !existsSync(webUserData) && "packages/sdk-web derlenmemiş" }, async () => {
+  const { createHash } = await import("node:crypto");
+  const sdk = await import(pathToFileURL(webDist).href);
+  const bodies = [];
+  const fetch = async (_url, init) => { bodies.push(init.body); return { status: 202, json: async () => ({}) }; };
+  const stored = new Map();
+  const storage = { get: (k) => stored.get(k) ?? null, set: (k, v) => stored.set(k, v), remove: (k) => stored.delete(k) };
+  const load = async () => ({ ...sdk, initialize: (options) => sdk.initialize({ ...options, fetch, storage }) });
+  const feralin = createFeralin(createWebNative(load, () => import(pathToFileURL(webUserData).href)));
+  await feralin.initialize({ ...validConfig, projectKey: "pk_test_userdata", consent: { analytics: true, advertising: true }, flushIntervalMs: 3_600_000 });
+  assert.equal(await feralin.identify("uye-1", { email: " Jane.Doe+Haber@GMail.com " }), true);
+  await feralin.track("sign_up");
+  assert.equal((await feralin.flush()).status, 202);
+  const body = bodies.join("");
+  assert.ok(body.includes(createHash("sha256").update("jane.doe+haber@gmail.com").digest("hex")));
+  assert.ok(body.includes(createHash("sha256").update("janedoe@gmail.com").digest("hex")));
+  assert.doesNotMatch(body + JSON.stringify([...stored]), /jane\.?doe/i);
+});
+
 test("normalizeConfig iOS ertelenmiş bağlantı yapılandırmasını taşır", () => {
   const config = normalizeConfig({ ...validConfig, attribution: { apiUrl: "https://api.example.com", projectId: "prj_1" } });
   assert.deepEqual(config.attribution, { apiUrl: "https://api.example.com", projectId: "prj_1" });
@@ -215,7 +262,7 @@ function nativeMethods() {
 
 test("her yerel yöntem Android, iOS ve web yedeğinde karşılanır", () => {
   const methods = nativeMethods();
-  assert.equal(methods.length, 20);
+  assert.equal(methods.length, 21);
   const java = readFileSync(join(root, "android/src/main/java/com/feralin/capacitor/FeralinPlugin.java"), "utf8");
   const swift = readFileSync(join(root, "ios/Sources/FeralinCapacitorPlugin/FeralinPlugin.swift"), "utf8");
   const web = readFileSync(join(root, "src/web-native.ts"), "utf8");
@@ -243,6 +290,19 @@ test("Java köprüsünün FeralinConfig alan sırası Android çekirdeğiyle ayn
   assert.deepEqual(`${comment[1]} ${comment[2]}`.split(/[,\s]+/).filter(Boolean), fields);
   const args = /return new FeralinConfig\(([\s\S]*?)\);/.exec(java)[1].split("\n").map((l) => l.trim()).filter(Boolean);
   assert.equal(args.length, fields.length);
+});
+
+test("Android ve iOS eklentisi olayı capacitor platformuyla gönderir", () => {
+  const java = readFileSync(join(root, "android/src/main/java/com/feralin/capacitor/FeralinPlugin.java"), "utf8");
+  assert.match(java, /WRAPPER_PLATFORM = "capacitor";/);
+  assert.match(java, /return new FeralinConfig\([\s\S]*?\n\s*wrapperFrom\(map\),/);
+  assert.match(java, /new SdkWrapper\([^;]*WRAPPER_PLATFORM\);/);
+  assert.match(readFileSync(join(root, "ios/Sources/FeralinCapacitorPlugin/FeralinPlugin.swift"), "utf8"), /feralin\.initialize\([^\n]*platform: \.capacitor\)/);
+  // Çekirdekler ve toplayıcı şeması bu değeri kabul etmeli; işletim sistemi ilk açılışta os_name ile gider.
+  assert.match(readFileSync(join(root, "../android/feralin/src/main/kotlin/com/feralin/android/Types.kt"), "utf8"), /ALLOWED_PLATFORMS = setOf\([^)]*"capacitor"/);
+  assert.match(readFileSync(join(root, "../swift/Sources/Feralin/FeralinClient.swift"), "utf8"), /enum WrapperPlatform: String[\s\S]*?case capacitor\b/);
+  const schema = JSON.parse(readFileSync(join(root, "../../packages/schemas/utp/v1/event.schema.json"), "utf8"));
+  assert.ok(schema.properties.platform.enum.includes("capacitor"));
 });
 
 test("paket adı, Swift paketi ve podspec Capacitor CLI adlandırmasıyla uyumlu", () => {

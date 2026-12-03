@@ -148,6 +148,27 @@ void main() {
       },
     );
 
+    test(
+      'Play Google tıklama kimliği verirse kanıttır; AppGallery kimliği okunmaz',
+      () async {
+        mock({
+          'utm_source': 'google-play',
+          'utm_medium': 'organic',
+          'gclid': 'Cj0K_play_1',
+        }, huawei);
+        final play = await AndroidPlatformBridge().readInstallReferrer();
+        expect(play!.googleClickIds, {'gclid': 'Cj0K_play_1'});
+        expect(play.source, 'play_install_referrer');
+        expect(calls.map((c) => c.method), ['readInstallReferrer']);
+
+        calls.clear();
+        mock(null, {'fr_click': 'clk_hw_1', 'gclid': 'Cj0K_hw_1'});
+        final fromHuawei = await AndroidPlatformBridge().readInstallReferrer();
+        expect(fromHuawei!.source, 'huawei_install_referrer');
+        expect(fromHuawei.googleClickIds, isEmpty);
+      },
+    );
+
     test('ikisi de kanıt vermezse Play sonucu korunur', () async {
       mock({'utm_medium': 'organic'}, null);
       final organic = await AndroidPlatformBridge().readInstallReferrer();

@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "feralin"
-version = "0.1.0"
+version = "0.2.0"
 description = "Feralin UTP v1 server SDK (Python) — yalnız standart kütüphane, consent-first, at-least-once batch gönderimi"
 readme = "README.md"
 requires-python = ">=3.10"

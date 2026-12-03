@@ -9,7 +9,7 @@ Feralin toplayıcısına (`services/collect`, `POST /v1/batch`) **sunucu tarafı
 
 ## Durum
 
-- Maven Central'da **yayında** (19 Kasım 2026): `com.feralin:java:0.1.0` ve `com.feralin:feralin-spring-boot-starter:0.1.0`; `mavenCentral()` deposundan paket adlarıyla kurulur.
+- Maven Central'da **yayında** (19 Kasım 2026): `com.feralin:java:0.1.0` ve `com.feralin:feralin-spring-boot-starter:0.1.0`; `mavenCentral()` deposundan paket adlarıyla kurulur. Bu kaynak `0.2.0` yayın adayıdır, henüz yayımlanmadı.
 - Temiz kurulum yerel Maven deposundan sınanır: `scripts/sdk-e2e/run.mjs java`.
 - Testler JDK 17 üzerinde koşar. Java 11 uyumu derleyici düzeyindedir; gerçek bir JDK 11 çalışma zamanında koşulmadı.
 
@@ -104,7 +104,7 @@ FeralinConsentResolver consentResolver() {
 
 ## Sözleşme
 
-- Tel biçimi `packages/schemas/utp/v1/event.schema.json` ile birebir: `platform="java"`, `schema_version=1`, `sdk={name:"feralin-java",version:"0.1.0"}`, `occurred_at` UTC RFC3339 milisaniyeli, `event_id` monotonik ULID.
+- Tel biçimi `packages/schemas/utp/v1/event.schema.json` ile birebir: `platform="java"`, `schema_version=1`, `sdk={name:"feralin-java",version:"0.2.0"}`, `occurred_at` UTC RFC3339 milisaniyeli, `event_id` monotonik ULID.
 - `tenant_id`, `project_id`, `verified` gönderilmez; sunucu `X-Feralin-Project-Key` bağlamından çözer.
 - `Idempotency-Key` diğer SDK'larla aynıdır: sıralı bütün `event_id` değerlerinin FNV-1a 64 özeti ve olay sayısı. Sonucu bilinmeyen batch aynı içerik ve aynı anahtarla yeniden denenir, araya giren olaylar sonraki batch'e kalır.
 - Geri çekilme üsteldir, 1 saniyeden 30 saniyeye kadar; `Retry-After` verilmişse en az o kadar beklenir. Açık `flush()` geri çekilmeyi beklemez.
@@ -127,6 +127,17 @@ try {
 - `trackRevenue` → `feralin_purchase`: tutar küçük birimde tam sayı, ISO 4217; kurallar diğer SDK'larla aynıdır, geçersiz girdide `Revenue.Builder.build()` `InvalidEventException` fırlatır. `verified` hiçbir zaman gönderilmez. SDK sözleşmesinde iade olayı yoktur.
 - `group` → `fr_group`, `setUserProperties` → `fr_user_properties`: kişisel veriye benzeyen anahtar, doğrulama alanı ve sınır dışı değer istemcide düşer; geçersiz `group_id` ya da boş özellik kümesi boş `Optional` döner.
 - `captureError` → `fr_error` (Android SDK ile aynı gövde): hata sınıfı adı, temizlenmiş en çok 200 karakterlik mesaj, ilk beş uygulama çerçevesinin parmak izi, üst çerçeve ve en çok 5 konum (sınıf, yöntem, satır). Ham yığın izi gitmez; 60 saniyede en çok 20 olay, aynı parmak izi için en çok 3. Kurucu: `appVersion`, `errorSampleRate`. Hiçbir durumda fırlatmaz.
+
+## E-posta ve telefon özeti (reklam ağı eşleşmesi)
+
+```java
+client.track("sign_up", null, TrackOptions.builder()
+        .userId("user_42")
+        .userData(UserData.of(email, "+905551112233"))
+        .build());
+```
+
+Değer bu süreçte normalize edilir, SHA-256 ile özetlenir ve atılır: kuyruğa, günlüğe ve ağa düz değer yazılmaz. Özet yalnız `advertising` açıkken üretilir ve olaya `fr_user_data` olarak eklenir (`em`, gmail için `em_google`, E.164 `ph`, `+`suz `ph_digits`). İzin yoksa, `fr_` sistem olaylarında ya da olayda 100 özellik varsa eklenmez; çağıranın verdiği `fr_user_data` özelliği düşer. `trackRevenue` ve istek görünümü de aynı seçeneği alır. Telefonu ülke koduyla (`+90…`) verin. Kurallar Web ve Node SDK ile aynıdır (ortak vektörler `packages/sdk-web/test/user-data-vectors.json`). Toplayıcı özeti olay deposuna yazmaz. 0.2.0 adayında; yayımlı 0.1.0'da yoktur.
 
 ## Desteklenmeyenler
 

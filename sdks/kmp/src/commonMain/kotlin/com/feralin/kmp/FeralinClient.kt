@@ -53,6 +53,11 @@ data class FeralinConfig(
     val appVersion: String? = null,
     /** `fr_error` örnekleme oranı 0..1; yalnız kayıp kabul edilen yüksek hacimde düşürün. */
     val errorSampleRate: Double = 1.0,
+    /**
+     * Çocuklara yönelik uygulama (COPPA ve benzeri kurallar). true ise reklam ölçümü ve kişiselleştirme izni uygulama ne verirse versin
+     * kapalı sayılır: `fr_click` ve e-posta/telefon özeti gönderilmez. Panelde projenin "Çocuklara yönelik uygulama" ayarı ayrıca açılır.
+     */
+    val childDirected: Boolean = false,
 ) {
     override fun toString(): String = "FeralinConfig(collectUrl=$collectUrl, consent=$consent)"
 }
@@ -61,7 +66,12 @@ data class FeralinConfig(
 const val INSTALL_CODE_PROPERTY: String = "fr_install_code"
 private val INSTALL_CODE_PATTERN = Regex("^[0-9A-HJKMNP-TV-Za-hjkmnp-tv-z _-]{10,16}$")
 
-private class Queued(val id: String, val raw: String)
+private class Queued(val id: String, val raw: String) {
+    fun withoutUserData(): Queued {
+        val clean = UserDataHash.withoutUserData(raw)
+        return if (clean == raw) this else Queued(id, clean)
+    }
+}
 
 /**
  * UTP v1 toplayıcısına (`POST /v1/batch`) olay gönderen, iş parçacığı güvenli istemci.
@@ -85,7 +95,8 @@ class FeralinClient(
     private val errorLimiter = ErrorLimiter(config.errorSampleRate.let { if (it.isNaN()) 1.0 else it.coerceIn(0.0, 1.0) })
 
     private val lock = createLock()
-    private var consent: Consent = config.consent
+    private val childDirected: Boolean = config.childDirected
+    private var consent: Consent = childSafe(config.consent)
     // Eşleştirme kodu yalnız ilk olaya eklenir; olay kuyruğa girmezse (izin geri çekildi) geri konur.
     private var pendingInstallCode: String? = config.installCode?.trim()?.takeIf { INSTALL_CODE_PATTERN.matches(it) }
     private val queue = ArrayList<Queued>()
@@ -93,6 +104,9 @@ class FeralinClient(
     // araya giren yeni olaylar anahtarı değiştirip ikinci outbox satırı yazdırmaz.
     private var pinned: List<Queued>? = null
     private var userId: String? = null
+    // E-posta/telefon özetleri (yalnız SHA-256); bellekte tutulur.
+    private var userDataHashes: Map<String, String>? = null
+    private var lastPushToken: String? = null
     // Global özellikler (UTP §8.2): `fr_` ile başlamayan her olaya eklenir; olayın kendi özelliği aynı anahtarda kazanır.
     private val globals = LinkedHashMap<String, JsonElement>()
     private var closed = false
@@ -137,19 +151,55 @@ class FeralinClient(
 
     /** İzin durumunu günceller. `analytics` false ise bekleyen olaylar atılır ve yeni olay üretilmez. */
     fun setConsent(value: Consent) {
+        val safe = childSafe(value)
         lock.withLock {
-            consent = value
-            if (!value.analytics) {
+            consent = safe
+            if (!safe.analytics) {
                 queue.clear()
                 pinned = null
             }
+            if (!safe.analytics || !safe.advertising) dropUserData()
         }
+    }
+
+    /** Çocuklara yönelik uygulamada reklam ölçümü ve kişiselleştirme izni her zaman kapalıdır (COPPA). */
+    private fun childSafe(value: Consent): Consent = if (childDirected) value.copy(advertising = false, personalization = false) else value
+
+    /** Reklam izni kalktı: özet bellekten ve gönderilmemiş olaylardan silinir. Kilit altında çağrılır. */
+    private fun dropUserData() {
+        userDataHashes = null
+        var changed = false
+        for (i in queue.indices) {
+            val clean = queue[i].withoutUserData()
+            if (clean !== queue[i]) {
+                queue[i] = clean
+                changed = true
+            }
+        }
+        // Sabitlenmiş batch eski gövdeyi taşır; kuyruktan yeniden kurulur.
+        if (changed) pinned = null
     }
 
     /** Sonraki olaylar için varsayılan `user_id`. null varsayılanı kaldırır. Yalnız uygulamanın opak kimliği verilir, e-posta verilmez. */
     fun identify(id: String?) {
         val value = validateIdentifier(id, "user_id")
-        lock.withLock { userId = value }
+        lock.withLock {
+            if (value != userId) userDataHashes = null
+            userId = value
+        }
+    }
+
+    /**
+     * Kimliği bildirir ve e-posta/telefonu cihazda özetler; yalnız özet, `fr_` sistem olayları dışındaki olaylara `fr_user_data` olarak
+     * eklenir. Yalnız reklam ölçümü izni açıkken çalışır; izin yoksa ya da `childDirected` açıksa hiçbir şey üretilmez (izin sonradan
+     * verilirse yeniden çağrılmalıdır). Özet bellekte tutulur; izin geri çekilince ve kullanıcı değişince silinir. `null` özeti siler.
+     */
+    fun identify(id: String, userData: UserData?) {
+        val value = validateIdentifier(id, "user_id")
+        lock.withLock {
+            userId = value
+            userDataHashes = if (value != null && userData != null && consent.analytics && consent.advertising) UserDataHash.hash(userData) else null
+        }
     }
 
     /**
@@ -166,11 +216,14 @@ class FeralinClient(
         context: EventContext? = null,
     ): TrackedEvent? {
         val (isClosed, currentConsent, defaultUser) = lock.withLock { Triple(closed, consent, this.userId) }
+        val hashes = lock.withLock { userDataHashes }
         if (isClosed) throw FeralinException.ClientClosed()
         if (!currentConsent.analytics) return null
 
         validateEventName(eventName)
         val props = convertProperties(properties)
+        // Özet alanı yalnız SDK'nın ürettiği özeti taşır: uygulamanın aynı adla verdiği (düz olabilecek) değer düşer.
+        props.remove(USER_DATA_PROPERTY)
         if (!ProfileRules.isSystemEvent(eventName)) {
             val shared = lock.withLock { globals.toList() }
             for ((key, value) in shared) {
@@ -183,6 +236,10 @@ class FeralinClient(
         val installCode = lock.withLock { pendingInstallCode.also { pendingInstallCode = null } }
         if (installCode != null) props[INSTALL_CODE_PROPERTY] = JsonPrimitive(installCode)
         val uid = validateIdentifier(userId, "user_id") ?: defaultUser
+        // Özet yalnız reklam izniyle, kimliği bildirilen kullanıcının olayına ve 100 özellik sınırı içinde eklenir.
+        if (hashes != null && currentConsent.advertising && uid == defaultUser && !ProfileRules.isSystemEvent(eventName) && props.size < MAX_PROPERTIES) {
+            props[USER_DATA_PROPERTY] = UserDataHash.toJson(hashes)
+        }
         val aid = validateIdentifier(anonymousId, "anonymous_id")
         val sid = validateIdentifier(sessionId, "session_id")
 
@@ -214,7 +271,9 @@ class FeralinClient(
         val full: Boolean? = lock.withLock {
             if (closed) throw FeralinException.ClientClosed()
             if (consent.analytics) {
-                queue.add(Queued(eventId, raw))
+                val item = Queued(eventId, raw)
+                // Serileştirme sürerken reklam izni geri çekildiyse özet kuyruğa girmez.
+                queue.add(if (consent.advertising) item else item.withoutUserData())
                 val over = queue.size - queueLimit
                 if (over > 0) {
                     queue.subList(0, over).clear()
@@ -263,6 +322,29 @@ class FeralinClient(
         val clean = ProfileRules.sanitize(properties).properties
         if (clean.isEmpty()) return null
         return track(USER_PROPERTIES_EVENT_NAME, clean, userId, anonymousId, sessionId)
+    }
+
+    /**
+     * Push belirtecini bildirir (kaldırma ölçümü): `fr_push_token` olayı. Android'de FCM kayıt belirteci, iOS'ta APNs cihaz belirtecinin
+     * onaltılı yazımı (20-4096 karakter; harf, rakam ve `: _ - . =`). Sunucu belirteci kurulum kimliğiyle ([anonymousId]) eşler ve olay
+     * deposuna yazmaz; kimlik verilmezse belirteç saklanmaz. Aynı belirteç bu istemcide ikinci kez gönderilmez. Belirteç geçersizse,
+     * yinelenmişse ya da izin yoksa null döner.
+     */
+    fun setPushToken(token: String, anonymousId: String? = null, userId: String? = null, sessionId: String? = null): TrackedEvent? {
+        val value = PushRules.token(token) ?: return null
+        if (lock.withLock { lastPushToken } == value) return null
+        val event = track(PUSH_TOKEN_EVENT_NAME, mapOf(PushRules.TOKEN_PROPERTY to value), userId, anonymousId, sessionId)
+        if (event != null) lock.withLock { lastPushToken = value }
+        return event
+    }
+
+    /**
+     * Push bildirimine dokunarak açılışı bildirir (`fr_push_open`). Bildirim verisinden yalnız `utm_*` ve `fr_push_id` (`push_id` olarak)
+     * taşınır; kampanya bilgisi yoksa `utm_medium=push` yazılır. Kaldırma ölçümü bildirimi açılış sayılmaz (null).
+     */
+    fun trackPushOpen(data: Map<String, Any?>, anonymousId: String? = null, userId: String? = null, sessionId: String? = null): TrackedEvent? {
+        val props = PushRules.openProperties(data) ?: return null
+        return track(PUSH_OPEN_EVENT_NAME, props, userId, anonymousId, sessionId)
     }
 
     /**

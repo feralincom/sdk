@@ -13,7 +13,7 @@ Feralin ölçüm SDK'sının Cordova eklentisi. JS yüzü (`window.Feralin`) yal
 | Olayın toplayıcıya ulaşması | **Sınanmadı**: gerçek Cordova uygulaması, emülatör ve iPhone gerekir |
 | npm yayını | Yapılmadı; site sahibinin açık onayı gerekir |
 
-Olaylar Android'de `platform=android`, `sdk=feralin-android` ile gider: Android çekirdeği sarmalayıcı platformu olarak bugün yalnız `react_native` kabul eder ve toplayıcı şemasında `cordova` değeri yoktur. iOS'ta `platform=ios`, `sdk=cordova-plugin-feralin` gider.
+Olaylar Android'de ve iOS'ta `platform=cordova`, `sdk=cordova-plugin-feralin` ile gider (3 Aralık 2026). Bu değer işletim sistemini söylemez; işletim sistemi ilk açılış olayındaki `os_name` (`android`, `ios`) ve `os_version` ile bildirilir. Bu yüzden iOS'ta `trackFirstOpen()` çağrılmalıdır; Android'de ilk açılış otomatiktir.
 
 ## Gereksinimler
 
@@ -70,11 +70,20 @@ document.addEventListener("deviceready", async () => {
 - App Link (Android) otomatik yakalanır: eklenti `onNewIntent` niyetlerini çekirdeğe iletir. iOS Universal Link'i Cordova kendisi iletmez; `AppDelegate` içinde aldığınız adresi `Feralin.handleUniversalLink(url)` ile verin. Fera Fly kısa linki için `handleShortLink(url)`.
 - `consumeDeferredDeepLink(callback?)`: yol bir kez teslim edilir. iOS'ta `attribution` yapılandırması yoksa `not_configured`, reklam ölçümü izni yoksa `consent_required` döner. iOS'ta App Store parametreyi kuruluma taşımaz; eşleşme sunucu kararıdır, parmak izi kullanılmaz.
 
+### E-posta ve telefon özeti (reklam ağı eşleşmesi)
+
+```js
+await Feralin.identify("kullanici_42", { email: girisEpostasi, phone: "+905551112233" });
+```
+
+Değer cihazda normalize edilir, SHA-256 ile özetlenir ve atılır: kuyruğa, diske, loga ve ağa düz değer yazılmaz. Özet yalnız reklam ölçümü izni açıkken üretilir ve `fr_` sistem olayları dışındaki olaylara `fr_user_data` olarak eklenir. İzin yoksa ya da çocuk kipi açıksa hiçbir şey üretilmez; izin sonradan verilirse çağrıyı yineleyin. Kullanıcı değişince, izin geri çekilince ve çıkışta özet silinir. Telefonu ülke koduyla (`+90…`) verin. Özeti yerel çekirdek üretir. Toplayıcı özeti olay deposuna yazmaz; yalnız panelde açık bir reklam ağı dönüşüm hedefi varsa kullanır. Kurallar Web ve Node SDK ile aynıdır. Cihazda denenmedi.
+
 ### Kaldırma ölçümü
 
 ```js
 Feralin.setPushToken(token);                 // Android: FCM kayıt belirteci; iOS: APNs belirtecinin onaltılı yazımı
 if (Feralin.isUninstallCheck(message.data)) return; // Feralin'in sessiz bildirimi: kullanıcıya göstermeyin
+Feralin.trackPushOpen(message.data);         // bildirime dokunarak açılış (fr_push_open)
 ```
 
 ## Geliştirme
@@ -94,4 +103,4 @@ Cordova plugin for Feralin. The JS facade (`window.Feralin`) validates input and
 
 Verification status: JS unit tests and type check pass; the Android bridge compiles with `javac` against cordova-android 14.0.1 and the real Feralin AAR; the shared iOS bridge compiles and passes XCTest on Linux. The Cordova iOS wrapper is **not compiled** (needs a Mac and Xcode), and no build has run in a real Cordova app, emulator or device, so event receipt is **not verified**. Not published to npm.
 
-Install locally with `node scripts/vendor.mjs` and `cordova plugin add <path>`. Set `deployment-target` to 14.0 for iOS. On Android, events are reported as `platform=android` until the collector schema gains a Cordova platform value. `trackFirstOpen()` sends `app_first_open` once per install on iOS (with `install_store` on iOS 17.4+); on Android the core emits it automatically. Use `consumeDeferredDeepLink()`, `handleUniversalLink(url)`, `handleShortLink(url)`, `setPushToken(token)` and `isUninstallCheck(data)` as documented above.
+Install locally with `node scripts/vendor.mjs` and `cordova plugin add <path>`. Set `deployment-target` to 14.0 for iOS. Events are reported as `platform=cordova` on both systems; the operating system travels as `os_name` on the first open event. `trackFirstOpen()` sends `app_first_open` once per install on iOS (with `install_store` on iOS 17.4+); on Android the core emits it automatically. Use `consumeDeferredDeepLink()`, `handleUniversalLink(url)`, `handleShortLink(url)`, `setPushToken(token)` and `isUninstallCheck(data)` as documented above.

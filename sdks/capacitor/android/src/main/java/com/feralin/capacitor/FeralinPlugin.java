@@ -12,8 +12,10 @@ import com.feralin.android.FlushResult;
 import com.feralin.android.PurchaseType;
 import com.feralin.android.Receipt;
 import com.feralin.android.RevenueInput;
+import com.feralin.android.SdkWrapper;
 import com.feralin.android.ShortLinkOpen;
 import com.feralin.android.SigningKey;
+import com.feralin.android.UserData;
 import com.getcapacitor.JSObject;
 import com.getcapacitor.Plugin;
 import com.getcapacitor.PluginCall;
@@ -37,12 +39,14 @@ import kotlin.Unit;
  * Capacitor Android köprüsü: davranışın tamamı {@code com.feralin.android.Feralin} çekirdeğindedir (sdks/android). Çağrı reddedilmez;
  * hata güvenli varsayılanla çözülür. Logcat'e yalnız hata türü yazılır, yapılandırma ya da özellik değeri yazılmaz.
  *
- * Çekirdek sarmalayıcı platformu ({@code SdkWrapper}) bugün yalnız {@code react_native} kabul ettiği için olaylar {@code platform=android},
- * {@code sdk=feralin-android} ile gider.
+ * Olaylar {@code platform=capacitor}, {@code sdk=@feralin/capacitor} ile gider ({@code SdkWrapper}); işletim sistemini çekirdek ilk
+ * açılışta {@code os_name=android} ile bildirir.
  */
 @CapacitorPlugin(name = "Feralin")
 public class FeralinPlugin extends Plugin {
     private static final String TAG = "FeralinCapacitor";
+    private static final String WRAPPER_NAME = "@feralin/capacitor";
+    private static final String WRAPPER_PLATFORM = "capacitor";
     private static final String SHORT_LINK_HOST_DEFAULT = "fera.fly";
 
     private interface Action {
@@ -97,7 +101,10 @@ public class FeralinPlugin extends Plugin {
     @PluginMethod
     public void identify(PluginCall call) {
         guarded(call, new JSObject().put("ok", false), c -> {
-            Feralin.identify(c.getString("userId", ""));
+            // Düz e-posta/telefon yalnız çekirdeğe geçer; özet orada, reklam ölçümü izniyle üretilir. Loglanmaz ve saklanmaz.
+            JSObject data = c.getObject("userData");
+            if (data == null) Feralin.identify(c.getString("userId", ""));
+            else Feralin.identify(c.getString("userId", ""), new UserData(stringOf(data, "email"), stringOf(data, "phone")));
             c.resolve(new JSObject().put("ok", true));
         });
     }
@@ -194,6 +201,11 @@ public class FeralinPlugin extends Plugin {
     }
 
     @PluginMethod
+    public void trackPushOpen(PluginCall call) {
+        guarded(call, eventId(null), c -> c.resolve(eventId(Feralin.trackPushOpen(stringsFrom(c.getObject("data"))))));
+    }
+
+    @PluginMethod
     public void installIdentifier(PluginCall call) {
         guarded(call, new JSObject().put("installId", JSONObject.NULL), c -> Feralin.installIdentifier(id -> {
             c.resolve(new JSObject().put("installId", id == null ? JSONObject.NULL : id));
@@ -255,7 +267,7 @@ public class FeralinPlugin extends Plugin {
                 map.optLong("sessionTimeoutMs", 30L * 60L * 1_000L),
                 map.optBoolean("autoCaptureDeepLinks", true),
                 map.optBoolean("debug", false),
-                null,
+                wrapperFrom(map),
                 optStringOrNull(map, "installCode"),
                 optStringOrNull(map, "metaAppId"),
                 signingKey,
@@ -263,6 +275,11 @@ public class FeralinPlugin extends Plugin {
                 consentMaxAgeDays,
                 map.optBoolean("collectAdvertisingId", false),
                 hosts);
+    }
+
+    /** Sarmalayıcı kimliği: ad ve sürüm JS katmanından gelir; uygulama platformu değiştiremez. */
+    static SdkWrapper wrapperFrom(JSONObject map) {
+        return new SdkWrapper(map.optString("sdkName", WRAPPER_NAME), map.optString("sdkVersion", "0.0.0-dev"), WRAPPER_PLATFORM);
     }
 
     /** {@code analytics} yoksa izin bilinmiyor sayılır; öteki alanlar verilmediyse {@code null} kalır. */
@@ -330,6 +347,24 @@ public class FeralinPlugin extends Plugin {
             if (number % 1.0 == 0.0 && Math.abs(number) <= 9_007_199_254_740_991.0) return (long) number;
         }
         return value;
+    }
+
+    private static String stringOf(JSONObject json, String key) {
+        Object value = json.opt(key);
+        return value instanceof String ? (String) value : null;
+    }
+
+    /** Bildirim verisi: çekirdek yalnız dizgi değerleri okur (kapalı anahtar listesi çekirdektedir). */
+    private static Map<String, String> stringsFrom(JSONObject json) {
+        Map<String, String> out = new LinkedHashMap<>();
+        if (json == null) return out;
+        Iterator<String> keys = json.keys();
+        while (keys.hasNext()) {
+            String key = keys.next();
+            String value = stringOf(json, key);
+            if (value != null) out.put(key, value);
+        }
+        return out;
     }
 
     private static JSObject eventId(String id) {

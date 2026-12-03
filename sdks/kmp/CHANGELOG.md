@@ -4,6 +4,9 @@ Maven Central'a yayınlanmadı: `com.feralin` namespace doğrulaması ve imza an
 
 ## Yayınlanmamış
 
+- E-posta/telefon özeti (3 Aralık 2026): `client.identify(id, UserData(email, phone))`, ortak kodda saf Kotlin SHA-256 (yeni bağımlılık yok). Yalnız özet, reklam ölçümü izniyle `fr_user_data` olarak gider; izin geri çekilince kuyruktan silinir. Normalize kuralı ve SHA-256 özeti Web ve Node SDK ile aynıdır (ortak vektörler `packages/sdk-web/test/user-data-vectors.json`).
+- `setPushToken`, `trackPushOpen`, `isUninstallCheck` (3 Aralık 2026): Android ve Swift çekirdekleriyle aynı sözleşme. Sunucu belirteci kurulum kimliğiyle (`anonymousId`) eşler.
+- `FeralinConfig(childDirected = true)` (3 Aralık 2026): reklam ölçümü ve kişiselleştirme izni her zaman kapalı sayılır.
 - `trackRevenue(Revenue)` → `feralin_purchase`: Web `buildRevenueProperties` ile aynı doğrulama (küçük birimde tam sayı tutar, ISO 4217, adet 0-100000, iptal tutarı 0, makbuz sağlayıcısı ve belirteci); `verified` ve türevleri düşer, geçersiz girdide olay üretilmez (16 Kasım 2026).
 - `captureError(Throwable)` → `fr_error`: Android `ErrorEvent` ile aynı alanlar ve mesaj temizliği; parmak izi FNV-1a 64, uygulama çerçeveleri öncelikli; istemci başına 20, parmak izi başına 3 olay sınırı ve `errorSampleRate`. Yeni ayarlar `FeralinConfig(appVersion, errorSampleRate)` (16 Kasım 2026).
 - Kimlik kuralları Web/Node ile eşitlendi: dizge ve `group_id` uzunluğu kod noktasıyla sayılır; global haritadaki `null` silme isteği 50 sınırına girmez (16 Kasım 2026).

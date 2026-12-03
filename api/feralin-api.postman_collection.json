@@ -119,7 +119,7 @@
                 "api-keys"
               ]
             },
-            "description": "Yalnız `owner` ve `admin` oturumu; API anahtarı anahtar üretemez. Kullanıcı kendi rolünden geniş scope veremez. Kiracı başına en çok 100 etkin anahtar (`409 api_key_limit_reached`). Yanıt sır içerdiği için Idempotency-Key ile tekrar edilen çağrı 409 alır.",
+            "description": "Yalnız `owner` ve `admin` oturumu ya da (25 Kasım 2026, ADR-0002 §9) owner/admin kullanıcının `projects:write` onaylı MCP (OAuth) bağlantısı; API anahtarı ve panel içi sohbet asistanı anahtar üretemez. Kullanıcı kendi rolünden, OAuth bağlantısı kendi REST yetkilerinden geniş scope veremez (403 `scope_not_grantable`). OAuth yolunda süre en çok 90 gündür (verilmezse 90 gün; uzunu 400 `agent_api_key_expiry_too_long`), kiracı başına 24 saatte en çok 5 (429 `agent_api_key_limit`) ve etiket \"MCP:\" önekiyle yazılır; listeleme ve iptal OAuth'a kapalıdır. Kiracı başına en çok 100 etkin anahtar (`409 api_key_limit_reached`). Yanıt sır içerdiği için Idempotency-Key ile tekrar edilen çağrı 409 alır.",
             "body": {
               "mode": "raw",
               "raw": "{\n  \"label\": \"\",\n  \"scopes\": []\n}",
@@ -2875,7 +2875,7 @@
                 "projects"
               ]
             },
-            "description": "Kiracı tavanı (`SAAS_API_TENANT_MAX_PROJECTS`, varsayılan 5, arşivli proje de sayılır) aşılırsa 429 `tenant_project_quota_exceeded`, gövdede `limit`. Var olan projeler etkilenmez. Arşivli workspace'e proje eklenemez (409 `workspace_archived`).",
+            "description": "Kiracı tavanı (`SAAS_API_TENANT_MAX_PROJECTS`, varsayılan 5, arşivli proje de sayılır; plan başına `SAAS_API_PLAN_MAX_PROJECTS` ile geçersiz kılınır) aşılırsa 429 `tenant_project_quota_exceeded`, gövdede `limit` ve `plan`. Tavan zamanla boşalmaz: `Retry-After` ve `retry_after_seconds` yoktur, ayrıntı proje silmeyi ya da plan yükseltmeyi söyler. Ajan (MCP, sohbet) ile 24 saatte açılabilecek proje sınırı (varsayılan 3, `SAAS_API_AGENT_PROJECTS_PER_DAY`, plan başına `SAAS_API_PLAN_AGENT_PROJECTS_PER_DAY`) dolarsa 429 `oauth_project_create_limit`: gövdede `limit` ve `retry_after_seconds` (en eski açılışın 24 saatlik pencereden düşme anı), aynı değer `Retry-After` başlığında. Var olan projeler etkilenmez. Arşivli workspace'e proje eklenemez (409 `workspace_archived`).",
             "body": {
               "mode": "raw",
               "raw": "{\n  \"name\": \"\",\n  \"platform\": \"web\"\n}",
@@ -2913,7 +2913,7 @@
                 "quick-setup"
               ]
             },
-            "description": "UI-028. Ürün adıyla tek proje açılır; her girdi o projede bir kaynaktır (web sitesi, iOS, Android, oyun, masaüstü, sunucu) ve\nher kaynağa bağlı bir anahtar üretilir (`sources[].key.secret_once` yalnız bu yanıtta görünür). Olaylar kaynak anahtarıyla ayrılır,\nistatistik kaynak bazında tutulur. Adres verilirse algılama yapılır (`/projects/{id}/sources/detect` ile aynı kurallar ve SSRF\nkoruması): site adresi → alan adı, CMS ve Feralin etiketi; App Store bağlantısı → bundle id ve ad; Google Play bağlantısı →\npaket adı (bağlantıdan) ve uygulama adı (herkese açık sayfadan, okunamazsa yok). `url` yalnız web, ios ve android türünde\nverilir (öteki türde 400 `quick_setup_url_not_supported`); tür ile uyuşmayan adres 400 `quick_setup_url_mismatch`.\nAdres taşıyan kaynak varsa site ve mağaza adresleriyle tek kısa link açılır (`link.create: false` ile kapatılır); mağaza adresi\nvarsa atıf açıktır. Link için ayrıca `links:write` gerekir (yoksa 403 `insufficient_scope`).\nProje platformu kaynaklardan türetilir: önce mobil (Flutter, React Native ya da Unity SDK'sı seçildiyse o), sonra oyun, sonra\nilk kaynak. Hepsi tek veritabanı işlemidir: bir adım düşerse (proje tavanı 429 `tenant_project_quota_exceeded`, arşivli\nworkspace 409, link kotası 429, aynı tür ve tanımlayıcı 409 `source_identifier_taken`) hiçbir satır kalmaz. Aynı\n`Idempotency-Key` ile tekrar ikinci proje açmaz: yanıt tek seferlik anahtar taşıdığı için saklanmaz, tekrar 409\n`idempotency_not_replayable` alır. Yetki `POST /v1/projects` ile aynıdır (owner ve admin; projeye kısıtlı kimlik 403).\nDenetim kaydına yalnız kaynak türleri ve sayısı yazılır; ad, adres ve tanımlayıcı yazılmaz.\nMCP (OAuth) kimliğiyle çağrıldığında (ADR-0002 §9) anahtar üretilmez (`sources[].key` null) ve adres algılaması (dış istek) yapılmaz. Bu durumda yanıt saklanabilir\nve aynı `Idempotency-Key` ilk yanıtı döndürür (`Idempotency-Replayed: true`). MCP bağlantısıyla proje açmanın günlük sınırı\n(24 saatte 3, 429 `oauth_project_create_limit`) `POST /v1/projects` ile ortak sayaçtır.",
+            "description": "UI-028. Ürün adıyla tek proje açılır; her girdi o projede bir kaynaktır (web sitesi, iOS, Android, oyun, masaüstü, sunucu) ve\nher kaynağa bağlı bir anahtar üretilir (`sources[].key.secret_once` yalnız bu yanıtta görünür). Olaylar kaynak anahtarıyla ayrılır,\nistatistik kaynak bazında tutulur. Adres verilirse algılama yapılır (`/projects/{id}/sources/detect` ile aynı kurallar ve SSRF\nkoruması): site adresi → alan adı, CMS ve Feralin etiketi; App Store bağlantısı → bundle id ve ad; Google Play bağlantısı →\npaket adı (bağlantıdan) ve uygulama adı (herkese açık sayfadan, okunamazsa yok). `url` yalnız web, ios ve android türünde\nverilir (öteki türde 400 `quick_setup_url_not_supported`); tür ile uyuşmayan adres 400 `quick_setup_url_mismatch`.\nAdres taşıyan kaynak varsa site ve mağaza adresleriyle tek kısa link açılır (`link.create: false` ile kapatılır); mağaza adresi\nvarsa atıf açıktır. Link için ayrıca `links:write` gerekir (yoksa 403 `insufficient_scope`).\nProje platformu kaynaklardan türetilir: önce mobil (Flutter, React Native ya da Unity SDK'sı seçildiyse o), sonra oyun, sonra\nilk kaynak. Hepsi tek veritabanı işlemidir: bir adım düşerse (proje tavanı 429 `tenant_project_quota_exceeded`, arşivli\nworkspace 409, link kotası 429, aynı tür ve tanımlayıcı 409 `source_identifier_taken`) hiçbir satır kalmaz. Aynı\n`Idempotency-Key` ile tekrar ikinci proje açmaz: yanıt tek seferlik anahtar taşıdığı için saklanmaz, tekrar 409\n`idempotency_not_replayable` alır. Yetki `POST /v1/projects` ile aynıdır (owner ve admin; projeye kısıtlı kimlik 403).\nDenetim kaydına yalnız kaynak türleri ve sayısı yazılır; ad, adres ve tanımlayıcı yazılmaz.\nMCP (OAuth) kimliğiyle çağrıldığında (ADR-0002 §9, 25 Kasım 2026 kararı) de kaynak başına herkese açık proje anahtarı (`pk_live_`)\nüretilir ve bir kez döner; adres algılaması (dış istek) yapılmaz. Panel içi sohbet asistanının işleminde anahtar üretilmez\n(`sources[].key` null; yanıt konuşma kaydına yazılmaz). MCP bağlantısıyla proje açmanın günlük sınırı\n(varsayılan 24 saatte 3, plana göre değişebilir; 429 `oauth_project_create_limit`, `retry_after_seconds` ve `Retry-After`) `POST /v1/projects` ile ortak sayaçtır.",
             "body": {
               "mode": "raw",
               "raw": "{\n  \"name\": \"\",\n  \"sources\": []\n}",
@@ -3229,7 +3229,7 @@
                 }
               ]
             },
-            "description": "Yalnız owner ve admin oturumu yazar; denetim kaydına tür ve alan adları yazılır, ad ve tanımlayıcı yazılmaz.\n`identifier`: web için alan adı (tam adres yapıştırılabilir; şema, yol, port ve `www.` atılır), iOS için bundle id, Android için\npaket adı, oyun ve masaüstü için uygulama kimliği. Yalnız web alan adı olay eşlemesinde kullanılır; öteki türlerde ayrım kaynak\nanahtarıyladır (SDK değişikliği gerekmez). Aynı projede aynı tanımlayıcıyla uygulama kaydı (`mobile_apps`) varsa kaynak ona bağlanır.\n`create_key` varsayılan true: yanıttaki `key.secret_once` yalnız bu yanıtta görünür. MCP (OAuth) kimliğinde `create_key` sunucuda\nher zaman false sayılır ve `key` null döner (ADR-0002 §9: ajan proje anahtarı üretemez). Proje başına en çok 50 etkin kaynak\n(409 `source_limit_reached`); aynı türde aynı tanımlayıcı 409 `source_identifier_taken`; biçim hatası 400 `invalid_source_identifier`.",
+            "description": "Yalnız owner ve admin oturumu yazar; denetim kaydına tür ve alan adları yazılır, ad ve tanımlayıcı yazılmaz.\n`identifier`: web için alan adı (tam adres yapıştırılabilir; şema, yol, port ve `www.` atılır), iOS için bundle id, Android için\npaket adı, oyun ve masaüstü için uygulama kimliği. Yalnız web alan adı olay eşlemesinde kullanılır; öteki türlerde ayrım kaynak\nanahtarıyladır (SDK değişikliği gerekmez). Aynı projede aynı tanımlayıcıyla uygulama kaydı (`mobile_apps`) varsa kaynak ona bağlanır.\n`create_key` varsayılan true: yanıttaki `key.secret_once` (herkese açık `pk_live_`) yalnız bu yanıtta görünür; MCP (OAuth) kimliğinde\nde üretilir (ADR-0002 §9, 25 Kasım 2026). Panel içi sohbet asistanının işleminde `key` null döner. Proje başına en çok 50 etkin kaynak\n(409 `source_limit_reached`); aynı türde aynı tanımlayıcı 409 `source_identifier_taken`; biçim hatası 400 `invalid_source_identifier`.",
             "body": {
               "mode": "raw",
               "raw": "{\n  \"kind\": \"web\",\n  \"name\": \"\"\n}",
@@ -3342,7 +3342,7 @@
           "response": []
         },
         {
-          "name": "Kaynak adı, tanımlayıcısı, SDK'sı ya da sektör şablonu (scope projects:write)",
+          "name": "Kaynak adı, tanımlayıcısı, SDK'sı, sektör şablonu ya da mağaza bağlantısı (scope projects:write)",
           "request": {
             "method": "PATCH",
             "header": [
@@ -3373,7 +3373,7 @@
                 }
               ]
             },
-            "description": "Tür değişmez. Arşivli kaynak 409 `source_archived`. `identifier`, `sdk` ve `vertical` null ile temizlenir.",
+            "description": "Tür değişmez. Arşivli kaynak 409 `source_archived`. `identifier`, `sdk` ve `vertical` null ile temizlenir. Mobil kaynakta\n`store_url` ve `store_watch` mağaza durumunu yönetir (migrasyon 0225): uygulama yayından önce eklenebilir, bağlantı sonra elle ya da\notonom izlemeyle gelir. Mobil olmayan kaynakta bu alanlar 400 `store_not_supported`. Bağlantıyı bekleyen kısa link hedefi yalnız\n`links:write` taşıyan kimlikte doldurulur ya da boşaltılır; bağlantısı kayıtlı kaynağın `identifier` değeri değişirse kayıtlı bağlantı\nkaldırılır ve izleme kapanır.",
             "body": {
               "mode": "raw",
               "raw": "{}",
@@ -3450,6 +3450,38 @@
           "response": []
         },
         {
+          "name": "Yayın öncesi uygulama mağazada mı, şimdi sor (scope projects:write)",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/projects/:id/sources/:sourceId/store-check",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "projects",
+                ":id",
+                "sources",
+                ":sourceId",
+                "store-check"
+              ],
+              "variable": [
+                {
+                  "key": "id",
+                  "value": "{{project_id}}"
+                },
+                {
+                  "key": "sourceId",
+                  "value": ""
+                }
+              ]
+            },
+            "description": "iOS'ta Apple iTunes Lookup (`bundleId`), Android'de Google Play'in herkese açık ayrıntı sayfası kimliksiz okunur; ülkeler sırayla\ndenenir (varsayılan us, tr). Bulunursa bağlantı kaydedilir (`origin: auto`, kanıt `REAL_VERIFIED`), bağlantıyı bekleyen kısa linklerin\nboş hedefi dolar ve kiracı yöneticilerine `setup_store_listing_found` bildirimi gider. `not_found` mağazanın \"yok\" dediği,\n`unavailable` mağazanın okunamadığı (bilinmiyor) anlamına gelir. Aynı kaynak dakikada bir sorulur (429 `store_check_too_soon`);\nbağlantı kayıtlıysa 409 `store_already_live`; tanımlayıcı yoksa 400 `store_watch_needs_identifier`. Dış istek yaptığı için OAuth (MCP)\nkimliğine kapalıdır."
+          },
+          "response": []
+        },
+        {
           "name": "Kaynağa bağlı yeni ingest anahtarı; ham değer yalnız bu yanıtta (scope projects:write)",
           "request": {
             "method": "POST",
@@ -3477,7 +3509,125 @@
                 }
               ]
             },
-            "description": "Bu anahtarla gelen olay doğrudan bu kaynakta sayılır. Arşivli kaynak 409 `source_archived`."
+            "description": "Bu anahtarla gelen olay doğrudan bu kaynakta sayılır. Arşivli kaynak 409 `source_archived`. MCP (OAuth) kimliği de çağırabilir (25 Kasım 2026); ajan yolunda kaynak başına en çok 3 etkin anahtar (409 `source_key_limit`)."
+          },
+          "response": []
+        },
+        {
+          "name": "Ortak kurulum kontrol listesi (scope projects:read)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/projects/:id/setup/checklist",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "projects",
+                ":id",
+                "setup",
+                "checklist"
+              ],
+              "variable": [
+                {
+                  "key": "id",
+                  "value": "{{project_id}}"
+                }
+              ]
+            },
+            "description": "Genel bakış (UI-026), Kurulum ve Gelişim (UI-141), Kurulum Asistanı (UI-224) ve mobil kurulum (UI-295) aynı listeyi okur. Maddeler: `project`,\n`sources`, kaynak başına `source:<kimlik>` (ilk olay), `verify` (son 24 saatte olay alan kaynak), `connections` (önerilen hesap bağlantısı),\n`goals`, `team`, `domain`. Durum `done | todo | skipped | blocked_external | unknown`; olay deposu okunamazsa kaynak ve doğrulama maddeleri\n`unknown` kalır ve `provenance_class` UNKNOWN olur. `next` sıradaki önerilen maddedir (önce zorunlular). Kanıt alanları yalnız gerçek\nkayıtlardandır; sır ve kişi verisi yoktur. Mobil REST belirteci okuyabilir."
+          },
+          "response": []
+        },
+        {
+          "name": "Hesap bağlantıları özeti (scope projects:read)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/projects/:id/setup/connections",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "projects",
+                ":id",
+                "setup",
+                "connections"
+              ],
+              "variable": [
+                {
+                  "key": "id",
+                  "value": "{{project_id}}"
+                }
+              ]
+            },
+            "description": "Entegrasyonlar kataloğundaki 13 sağlayıcı ve kendi ekranında kurulan öteki hesap bağlantıları (Paddle, RevenueCat, WooCommerce, mağaza\nbildirimleri, reklam ağı dönüşüm hedefleri, Meta Install Referrer) tek listede. Var olan tablolardan okunur: `connector_connections`,\n`ad_spend_sources`, `subscription_sources`, `commerce_connections`, `store_receipt_connections`, `ad_conversion_destinations`,\n`attribution_settings` (Meta). Öneri kuralı kaynak türü ve sektör şablonundandır (docs/operations/baglayici-kurulum-fazlari.md). Durum\n`connected | pending_sync | error | expired | not_connected | blocked_external`, neden yalnız sabit koddur (`reason_code`). Sır, sır ipucu,\ndış hesap kimliği/adı ve hata metni dönmez. Google kartlarındaki `notices` Google uygulamasının doğrulama durumunu ve Ads API erişim düzeyini\nsöyler (`GOOGLE_OAUTH_APP_VERIFIED`, `GOOGLE_ADS_ACCESS_LEVEL`). Mobil REST belirteci okuyabilir."
+          },
+          "response": []
+        },
+        {
+          "name": "\"Sonra yap\": isteğe bağlı kurulum maddesini atlar (scope projects:write; üye denetim kaydı)",
+          "request": {
+            "method": "PUT",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/projects/:id/setup/skips/:item",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "projects",
+                ":id",
+                "setup",
+                "skips",
+                ":item"
+              ],
+              "variable": [
+                {
+                  "key": "id",
+                  "value": "{{project_id}}"
+                },
+                {
+                  "key": "item",
+                  "value": ""
+                }
+              ]
+            },
+            "description": "Tekrar güvenlidir. Zorunlu madde ya da bilinmeyen sağlayıcı 400 `setup_item_not_skippable`. Denetim `setup.item_skipped` (yalnız madde anahtarı). Göç 0240 (`project_setup_skips`, RLS)."
+          },
+          "response": []
+        },
+        {
+          "name": "Atlanan kurulum maddesini geri alır (scope projects:write; üye denetim kaydı)",
+          "request": {
+            "method": "DELETE",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/projects/:id/setup/skips/:item",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "projects",
+                ":id",
+                "setup",
+                "skips",
+                ":item"
+              ],
+              "variable": [
+                {
+                  "key": "id",
+                  "value": "{{project_id}}"
+                },
+                {
+                  "key": "item",
+                  "value": ""
+                }
+              ]
+            },
+            "description": "Satır yoksa da 200. Denetim `setup.item_unskipped`."
           },
           "response": []
         },
@@ -5320,7 +5470,7 @@
                 }
               ]
             },
-            "description": "QA-04. Kurulum sihirbazının mobil adımı içindir. Yalnız proje platformuna uyan UTP `platform` değerleri sayılır\n(Android: android, flutter_android, react_native, unity, unreal, godot; iOS: ios, flutter_ios ve aynı çapraz platformlar;\nFlutter: flutter_android, flutter_ios). Web (`web`, `flutter_web`) ve sunucu SDK'larının olayları adımı tamamlamaz,\nyalnız `ignored_other_platform_events` içinde sayılır. Aralık toplayıcının kabul anına (`ingested_at`) göredir; `since`\nverilmezse son 5 dakika, en çok 60 dakika geriye bakılır. Kimlik, olay özellikleri ve sayfa adresi yanıtta yoktur.\nWeb, sunucu ve diğer platformlu projede 409 `project_not_mobile`.\n\n`source_id` verilirse doğrulama kaynak başınadır (migrasyon 0152): kabul edilen platformlar proje platformundan değil\nkaynağın SDK'sından (Flutter, React Native, Unity, Godot) ya da türünden (Android, iOS, Unity, Godot) gelir; ilk olay,\n`mobile_events` ve `ignored_other_platform_events` yalnız o kaynağa düşen olaylardır (kaynak anahtarı, alan adı ve tür\nkuralı; `GET /projects/{id}/sources` ile aynı eşleme). Eşleştirme kodunu taşıyan olay başka kaynağa düştüyse kanıt bu\nkaynak için sayılmaz (`code_matched_other_source: true`). Kaynak bu projede değilse, başka kiracınınsa ya da arşivliyse\n404 `source_not_found`; web, Unreal, masaüstü, sunucu ve diğer kaynaklarında 409 `source_not_mobile`. `source_id`\nverilmezse davranış değişmez."
+            "description": "QA-04. Kurulum sihirbazının mobil adımı içindir. Yalnız proje platformuna uyan UTP `platform` değerleri sayılır\n(Android: android, flutter_android, react_native, cordova, capacitor, unity, unreal, godot; iOS: ios, flutter_ios ve aynı çapraz platformlar;\nFlutter: flutter_android, flutter_ios). Web (`web`, `flutter_web`) ve sunucu SDK'larının olayları adımı tamamlamaz,\nyalnız `ignored_other_platform_events` içinde sayılır. Aralık toplayıcının kabul anına (`ingested_at`) göredir; `since`\nverilmezse son 5 dakika, en çok 60 dakika geriye bakılır. Kimlik, olay özellikleri ve sayfa adresi yanıtta yoktur.\nWeb, sunucu ve diğer platformlu projede 409 `project_not_mobile`.\n\n`source_id` verilirse doğrulama kaynak başınadır (migrasyon 0152): kabul edilen platformlar proje platformundan değil\nkaynağın SDK'sından (Flutter, React Native, Unity, Godot) ya da türünden (Android, iOS, Unity, Godot) gelir; ilk olay,\n`mobile_events` ve `ignored_other_platform_events` yalnız o kaynağa düşen olaylardır (kaynak anahtarı, alan adı ve tür\nkuralı; `GET /projects/{id}/sources` ile aynı eşleme). Eşleştirme kodunu taşıyan olay başka kaynağa düştüyse kanıt bu\nkaynak için sayılmaz (`code_matched_other_source: true`). Kaynak bu projede değilse, başka kiracınınsa ya da arşivliyse\n404 `source_not_found`; web, Unreal, masaüstü, sunucu ve diğer kaynaklarında 409 `source_not_mobile`. `source_id`\nverilmezse davranış değişmez."
           },
           "response": []
         },
@@ -5437,7 +5587,13 @@
                   "key": "filter",
                   "value": "",
                   "disabled": true,
-                  "description": "`alan:değer`; tekrarlanabilir, en çok 10. Alanlar: platform, source, locale, sdk_name, sdk_version, event_name, page_path, screen_name, referrer_host, country, device_class, browser, os, referrer_class, traffic_source, channel, utm_source, utm_medium, utm_campaign, utm_term, utm_content, app_version, app_build, os_version, browser_version, timezone, screen_class, install_store, referrer_path, search_engine_query, click_id_type. Sandbox ucu bu parametreyi reddeder (400 `sandbox_unsupported_parameter`)."
+                  "description": "`alan:değer`; tekrarlanabilir, en çok 10. Alanlar: platform, source, locale, sdk_name, sdk_version, event_name, page_path, screen_name, referrer_host, country, region, city, device_class, browser, os, referrer_class, traffic_source, channel, utm_source, utm_medium, utm_campaign, utm_term, utm_content, app_version, app_build, os_version, browser_version, timezone, screen_class, install_store, referrer_path, search_engine_query, click_id_type, currency (yalnız feralin_purchase olayının ISO 4217 kodu). Her metriğin izinli süzgeç alanı katalogdaki `filter_fields` listesidir; dışındaki alan 400 `filter_not_allowed`. Gelir metrikleri (`revenue_estimated`, `revenue_per_paying_user_estimated`) tam bir `currency` süzgeci ister (yoksa 400 `currency_filter_required`). Sandbox ucu bu parametreyi reddeder (400 `sandbox_unsupported_parameter`)."
+                },
+                {
+                  "key": "exclude",
+                  "value": "",
+                  "disabled": true,
+                  "description": "`alan:değer`; tekrarlanabilir. Aynı alanın değerleri VE DEĞİL, farklı alanlar VE. Alanlar `filter` ile aynıdır (metriğin `filter_fields` listesi); `filter` ile birlikte en çok 10 değer. Sorgu kısıtlı sayılır (k-eşiği dışlanmış kümeye). Sandbox ucu reddeder."
                 },
                 {
                   "key": "segment",
@@ -5453,7 +5609,7 @@
                 }
               ]
             },
-            "description": "Yalnız katalog metriği; serbest SQL yok. Doğrulanmış Test Lab olayı (`source=feralin_test_lab`) hiçbir metriğe girmez.\n\n**k-eşiği:** Hücredeki tekil aktör sayısı `k_threshold` (10) altındaysa `value` null ve `suppressed_reason=below_k_threshold` döner. Toplanabilir\nmetrikte tek gizli hücre toplamdan çıkarılamasın diye en küçük görünen hücre de gizlenir. Gizli kırılım satırının etiketi `__below_k__` olur,\naynı kovadaki gizli satırlar teke iner. Boş hücre 0'dır. Fark sorgusu (aralık kaydırma) bu eşikle tam kapanmaz.\n\n**null:** `value` null ve `suppressed_reason` varsa veri vardır ama gizlidir. `value` null ve `provenance_class=UNKNOWN` ise kapsamda hiç olay görülmemiştir.\n\n**Gelişmiş sorgu (F4-E04-T01):** `filter=alan:değer` tekrarlanabilir (en çok 10); aynı alanın değerleri VEYA, farklı alanlar VE ile bağlanır. Alanlar boyut\nlistesinin proje ve `visitor_type` dışındaki üyeleridir (`platform, source, locale, sdk_name, sdk_version, event_name, page_path, screen_name, referrer_host, country, device_class, browser, os, referrer_class, traffic_source, channel, utm_source, utm_medium, utm_campaign, utm_term, utm_content`); `event_name` süzgeci yalnız en az k aktörün\nyaptığı olayı kabul eder, aksi 400 `event_not_in_catalog` (nadir olay oracle'ı kapalı). `segment=<kitle kimliği>` aktör kümesini kitle üyeliğiyle daraltır: yalnız tek\n`project_id` ile (400 `segment_requires_single_project`), kimlikte `audiences:read` de olmalıdır (403 `insufficient_scope`), başka kiracının ya da projenin kitlesi 404.\nk-eşiği süzülmüş ve daraltılmış kümeye aynen uygulanır; süzgeç ve segmentle yapılan ayrı sorguların farkı kesin sayı kararı gereği kapanmaz (ADR-0008).\nYeni boyut `referrer_host` yönlendirenin yalnız alan adıdır (collect origin yazar). **Web boyutları (katalog 0.3.0):** `country` (ISO 3166-1 alpha-2; GeoIP veritabanı yoksa `UNKNOWN`), `device_class`, `browser`, `os`, `referrer_class` (`direct|internal|search|social|email|ai_assistant|paid|referral|unknown`) ve `utm_source|utm_medium|utm_campaign|utm_term|utm_content` toplayıcıda istek anında kaba sınıfa indirgenir; ham IP ve User-Agent hiçbir yerde saklanmaz. Ülke IP'den istek anında türetilir ve IP atılır; bölge ve şehir türetilmez. Bu sütunlar yalnız yeni olaylarda doludur, eski olaylarda `UNKNOWN`/`unknown` görünür. **Katalog 0.4.0:** `utm_term` bağlantıdaki anahtar kelime etiketidir (arama motorları organik arama sorgusunu göndermez; organik sorgular Search Console bağlantısıyla Search Intelligence ekranındadır), `utm_content` içerik etiketidir; `sdk_name` olayı gönderen SDK'nın adıdır; `screen_name` yalnız `screen_view` olayının `properties.screen_name` değeridir (mobil SDK `screen(...)` çağrısı), başka olaylarda boş, `page_views` ve kitle metriklerinde yoktur; `visitor_type` (`new|returning`, yalnız kırılım, süzgeç değildir) aktörün (K_ACTOR) aralık başından önceki 90 günde aynı projede olay yapıp yapmadığıdır: daha eski ziyaret görülmez, çerezi silinen tarayıcı yeni sayılır, sınıf ESTIMATED kalır. `event_name` süzgeci yalnız tek `project_id` ile (400\n`filter_requires_single_project`). Süzgeçli ya da segmentli sorguda boş sonuç da `null` + `below_k_threshold` döner: `0` ile gizli ayrımı süzgeç\ndeğerinin (sayfa yolu, dil) az kişide var olduğunu ele vermesin."
+            "description": "Yalnız katalog metriği; serbest SQL yok. Doğrulanmış Test Lab olayı (`source=feralin_test_lab`) hiçbir metriğe girmez.\n\n**Katalog 0.8.0 iş metrikleri:** `sign_ups` (sign_up ya da sign_up_completed gönderen tekil aktör; aktör user_id, yoksa anonim kimlik; istemci + sunucu aynı kaydı yollarsa kimliksiz satır, aynı cihaz aralıkta o user_id ile görüldüyse düşer), `identified_users` (tekil user_id; k nüfusu da user_id), `purchases` (feralin_purchase, amount_minor > 0, proje ve transaction_id başına bir; kimliksiz eş satır düşer; web raporunun `purchases` alanından farklıdır: o, adı satın alma olan ve para birimi taşıyan olayları da order_id ile, tutar şartı olmadan ve oturuma bağlayarak sayar), `paying_users`, `revenue_estimated` ve `revenue_per_paying_user_estimated` (`unit=currency_minor`, tek `currency` süzgeci ve `revenue:read` zorunlu, kur çevrimi yok; işlem başına tek tutar: purchases ile aynı anahtar, kimliksiz eş satır düşer, kalan satırlarda farklı tutar varsa en yüksek beyan), `purchase_conversion_rate` (`unit=ratio`; pay ve payda ayrı k-eşiği, gizli paydan oran üretilmez, paydası boş hücre null; edinim etiketi kırılımı ve süzgeci yok, kaynağa göre dönüşüm `/analytics/conversion-sources`), `retention_d1` ve `retention_d7` (`unit=ratio`, yalnız `granularity=total`, tek proje, en çok 31 gün, aralık tamamlanmış yerel günlere hizalanır, dönemi bitmemiş kohort hesaba girmez; hiçbiri bitmediyse null ve `incomplete`; kohort, dönen ya da dönmeyen aktör k altındaysa gizli; retention ekranının kohort alt sorgusunu kullanır ama belirli olay yerine oturumlu her olayla ve kohortları tek oranda toplayarak). `additive=true` projeler arası sorgu ve ikincil gizleme demektir; tekil sayımda kova toplamı aralık toplamını aşabilir. Satın alma türevleri istemci beyanıdır (ESTIMATED); doğrulanmış gelir `GET /v1/projects/{id}/finance/summary` ucundadır. Kurallar katalogdaki `filter_fields` ve `query_rules` alanlarındadır.\n\n**k-eşiği:** Hücredeki tekil aktör sayısı `k_threshold` (10) altındaysa `value` null ve `suppressed_reason=below_k_threshold` döner. Toplanabilir\nmetrikte tek gizli hücre toplamdan çıkarılamasın diye en küçük görünen hücre de gizlenir. Gizli kırılım satırının etiketi `__below_k__` olur,\naynı kovadaki gizli satırlar teke iner; `suppressed_bucket_count` ve gizli satırlar hem k altı hücreleri hem bu ikincil gizlenenleri sayar (hepsi \"gizlenen\", hepsi k altı değil). Boş hücre sayımda 0'dır; oranda (`unit=ratio`) paydası boş hücre gizleme nedeni olmadan `null` döner; süzgeçli ya da segmentli sorguda boş hücre gizlidir (gelir metriklerinin zorunlu `currency` süzgeci bu kuralda kısıtlama sayılmaz, satışsız dönem 0 döner). Fark sorgusu (aralık kaydırma) bu eşikle tam kapanmaz.\n\n**null:** `value` null ve `suppressed_reason` varsa veri vardır ama gizlidir. `value` null ve `provenance_class=UNKNOWN` ise kapsamda hiç olay görülmemiştir.\n\n**Gelişmiş sorgu (F4-E04-T01):** `filter=alan:değer` tekrarlanabilir (en çok 10); aynı alanın değerleri VEYA, farklı alanlar VE ile bağlanır. Alanlar boyut\nlistesinin proje, zaman (`hour_of_day`, `day_of_week`) ve `visitor_type` dışındaki üyeleridir (`platform, source, locale, sdk_name, sdk_version, event_name, page_path, screen_name, referrer_host, country, region, city, device_class, browser, os, referrer_class, traffic_source, channel, utm_source, utm_medium, utm_campaign, utm_term, utm_content, app_version, app_build, os_version, browser_version, timezone, screen_class, install_store, referrer_path, search_engine_query, click_id_type, currency`); her metriğin kabul ettiği alt küme katalogdaki `filter_fields` listesidir (dışındaki alan 400 `filter_not_allowed`): `currency` yalnız satın alma metriklerinde, edinim etiketleri (utm_*, kaynak, kanal, yönlendiren) satın alma, kayıt ve oran metriklerinde yoktur; `event_name` süzgeci yalnız en az k aktörün\nyaptığı olayı kabul eder, aksi 400 `event_not_in_catalog` (nadir olay oracle'ı kapalı). `segment=<kitle kimliği>` aktör kümesini kitle üyeliğiyle daraltır: yalnız tek\n`project_id` ile (400 `segment_requires_single_project`), kimlikte `audiences:read` de olmalıdır (403 `insufficient_scope`), başka kiracının ya da projenin kitlesi 404.\nk-eşiği süzülmüş ve daraltılmış kümeye aynen uygulanır; süzgeç ve segmentle yapılan ayrı sorguların farkı kesin sayı kararı gereği kapanmaz (ADR-0008).\nYeni boyut `referrer_host` yönlendirenin yalnız alan adıdır (collect origin yazar). **Web boyutları (katalog 0.3.0):** `country` (ISO 3166-1 alpha-2; GeoIP veritabanı yoksa `UNKNOWN`), `device_class`, `browser`, `os`, `referrer_class` (`direct|internal|search|social|email|ai_assistant|paid|referral|unknown`) ve `utm_source|utm_medium|utm_campaign|utm_term|utm_content` toplayıcıda istek anında kaba sınıfa indirgenir; ham IP ve User-Agent hiçbir yerde saklanmaz. Ülke IP'den istek anında türetilir ve IP atılır; bölge ve şehir türetilmez. Bu sütunlar yalnız yeni olaylarda doludur, eski olaylarda `UNKNOWN`/`unknown` görünür. **Katalog 0.4.0:** `utm_term` bağlantıdaki anahtar kelime etiketidir (arama motorları organik arama sorgusunu göndermez; organik sorgular Search Console bağlantısıyla Search Intelligence ekranındadır), `utm_content` içerik etiketidir; `sdk_name` olayı gönderen SDK'nın adıdır; `screen_name` yalnız `screen_view` olayının `properties.screen_name` değeridir (mobil SDK `screen(...)` çağrısı), başka olaylarda boş, `page_views` ve kitle metriklerinde yoktur; `visitor_type` (`new|returning`, yalnız kırılım, süzgeç değildir) aktörün (K_ACTOR) aralık başından önceki 90 günde aynı projede olay yapıp yapmadığıdır: daha eski ziyaret görülmez, çerezi silinen tarayıcı yeni sayılır; sınıflama bu tanımla kesindir (metriğin kendi sınıfı değişmez, ör. oturumda AGGREGATE). `event_name` süzgeci yalnız tek `project_id` ile (400\n`filter_requires_single_project`). Süzgeçli ya da segmentli sorguda boş sonuç da `null` + `below_k_threshold` döner: `0` ile gizli ayrımı süzgeç\ndeğerinin (sayfa yolu, dil) az kişide var olduğunu ele vermesin.\n\n**Dışlama (28 Kasım 2026):** `exclude=alan:değer` tekrarlanabilir; aynı alanın değerleri VE DEĞİL (`NOT IN`), farklı alanlar VE ile bağlanır. Alan kuralı `filter` ile aynıdır (metriğin `filter_fields` listesi; dışındaki alan 400 `filter_not_allowed`, ayrıntı izinli alanları listeler); `filter` ve `exclude` değerleri birlikte en çok 10 (400 `too_many_filters`). Dışlamalı sorgu kısıtlı sayılır: k-eşiği dışlanmış kümeye uygulanır, boş sonuç `null` + `below_k_threshold` döner; dışlanan `event_name` de katalog denetiminden geçer ve tek proje ister. Kısıtsız toplam ile dışlamalı toplamın farkı süzgeç farkıyla aynı sınıftan artık risktir (ADR-0008). Uygulanan dışlamalar yanıtta `excludes`. Kayıtlı rapor dışlama saklamaz (400). Sandbox ucu reddeder (400 `sandbox_unsupported_parameter`).\n\n**Kaynağa göre kayıt ve satın alma:** `sign_ups` ve satın alma metriklerinin olayında edinim etiketi yoktur; `utm_source` gibi alan 400 `filter_not_allowed` alır ve ayrıntı doğru ucu söyler: `GET /v1/analytics/conversion-sources?event=sign_up_completed&dimension=utm_source` (MCP `get_conversion_sources`). Oturum metriğinde (`sessions`) `filter=utm_source:tiktok` çalışır."
           },
           "response": []
         },
@@ -5805,7 +5961,7 @@
                   "key": "filter",
                   "value": "",
                   "disabled": true,
-                  "description": "`alan:değer`; tekrarlanabilir, en çok 10. Alanlar: platform, locale, sdk_version, country, device_class, browser, os, referrer_class, traffic_source, channel, utm_source, utm_medium, utm_campaign, utm_term, utm_content, app_version, app_build, os_version, browser_version, timezone, screen_class, referrer_path, search_engine_query, click_id_type."
+                  "description": "`alan:değer`; tekrarlanabilir, en çok 10. Alanlar: platform, locale, sdk_version, country, region, city, device_class, browser, os, referrer_class, traffic_source, channel, utm_source, utm_medium, utm_campaign, utm_term, utm_content, app_version, app_build, os_version, browser_version, timezone, screen_class, referrer_path, search_engine_query, click_id_type."
                 },
                 {
                   "key": "source_id",
@@ -5879,7 +6035,7 @@
                   "key": "filter",
                   "value": "",
                   "disabled": true,
-                  "description": "`alan:değer`; tekrarlanabilir, en çok 10. Alanlar: platform, locale, sdk_version, country, device_class, browser, os, referrer_class, traffic_source, channel, utm_source, utm_medium, utm_campaign, utm_term, utm_content, app_version, app_build, os_version, browser_version, timezone, screen_class, referrer_path, search_engine_query, click_id_type."
+                  "description": "`alan:değer`; tekrarlanabilir, en çok 10. Alanlar: platform, locale, sdk_version, country, region, city, device_class, browser, os, referrer_class, traffic_source, channel, utm_source, utm_medium, utm_campaign, utm_term, utm_content, app_version, app_build, os_version, browser_version, timezone, screen_class, referrer_path, search_engine_query, click_id_type."
                 },
                 {
                   "key": "source_id",
@@ -5947,7 +6103,7 @@
                   "key": "filter",
                   "value": "",
                   "disabled": true,
-                  "description": "`alan:değer`; tekrarlanabilir, en çok 10. Alanlar: platform, locale, sdk_version, country, device_class, browser, os, referrer_class, traffic_source, channel, utm_source, utm_medium, utm_campaign, utm_term, utm_content, app_version, app_build, os_version, browser_version, timezone, screen_class, referrer_path, search_engine_query, click_id_type."
+                  "description": "`alan:değer`; tekrarlanabilir, en çok 10. Alanlar: platform, locale, sdk_version, country, region, city, device_class, browser, os, referrer_class, traffic_source, channel, utm_source, utm_medium, utm_campaign, utm_term, utm_content, app_version, app_build, os_version, browser_version, timezone, screen_class, referrer_path, search_engine_query, click_id_type."
                 },
                 {
                   "key": "source_id",
@@ -6009,7 +6165,7 @@
                   "key": "filter",
                   "value": "",
                   "disabled": true,
-                  "description": "`alan:değer`; tekrarlanabilir, en çok 10. Alanlar: platform, locale, sdk_version, country, device_class, browser, os, referrer_class, traffic_source, channel, utm_source, utm_medium, utm_campaign, utm_term, utm_content, app_version, app_build, os_version, browser_version, timezone, screen_class, referrer_path, search_engine_query, click_id_type."
+                  "description": "`alan:değer`; tekrarlanabilir, en çok 10. Alanlar: platform, locale, sdk_version, country, region, city, device_class, browser, os, referrer_class, traffic_source, channel, utm_source, utm_medium, utm_campaign, utm_term, utm_content, app_version, app_build, os_version, browser_version, timezone, screen_class, referrer_path, search_engine_query, click_id_type."
                 },
                 {
                   "key": "source_id",
@@ -6069,7 +6225,7 @@
                   "key": "filter",
                   "value": "",
                   "disabled": true,
-                  "description": "`alan:değer`; tekrarlanabilir, en çok 10. Alanlar: platform, locale, sdk_version, country, device_class, browser, os, referrer_class, traffic_source, channel, utm_source, utm_medium, utm_campaign, utm_term, utm_content, app_version, app_build, os_version, browser_version, timezone, screen_class, referrer_path, search_engine_query, click_id_type."
+                  "description": "`alan:değer`; tekrarlanabilir, en çok 10. Alanlar: platform, locale, sdk_version, country, region, city, device_class, browser, os, referrer_class, traffic_source, channel, utm_source, utm_medium, utm_campaign, utm_term, utm_content, app_version, app_build, os_version, browser_version, timezone, screen_class, referrer_path, search_engine_query, click_id_type."
                 },
                 {
                   "key": "source_id",
@@ -6210,7 +6366,7 @@
                   "key": "filter",
                   "value": "",
                   "disabled": true,
-                  "description": "`alan:değer`; tekrarlanabilir, en çok 10. Alanlar: platform, locale, sdk_version, country, device_class, browser, os, referrer_class, traffic_source, channel, utm_source, utm_medium, utm_campaign, utm_term, utm_content, app_version, app_build, os_version, browser_version, timezone, screen_class, referrer_path, search_engine_query, click_id_type."
+                  "description": "`alan:değer`; tekrarlanabilir, en çok 10. Alanlar: platform, locale, sdk_version, country, region, city, device_class, browser, os, referrer_class, traffic_source, channel, utm_source, utm_medium, utm_campaign, utm_term, utm_content, app_version, app_build, os_version, browser_version, timezone, screen_class, referrer_path, search_engine_query, click_id_type."
                 },
                 {
                   "key": "source_id",
@@ -6220,7 +6376,7 @@
                 }
               ]
             },
-            "description": "`report` değerine göre: `site_search` (Web SDK `fr_site_search` terimi, küçük harf, e-posta ve uzun rakam dizisi maskeli), `outbound_links` (`fr_outbound_click` alan adı),\n`file_downloads` (`fr_file_download` dosya adı ve uzantısı), `not_found` (`fr_not_found` sayfa yolu), `search_queries` (arama motorunun yönlendirende gönderdiği sorgu ve motor;\nGoogle, Bing ve DuckDuckGo çoğunlukla göndermez, organik sorgular Search Console bağlıysa `/projects/{id}/search-intelligence/overview` içindedir), `referrer_paths`\n(harici yönlendiren alan adı ve yolu). Değer başına olay, tekil aktör ve oturum; en çok 50 satır. Süzgeç olayın kendi boyut değerine uygulanır. Toplam ve her satır en az k tekil\naktör içermelidir; eşik altı değer adıyla dönmez, satırlar ikincil gizlemeyle tek `__below_k__` satırında toplanır; süzgecin tümleyeni k altındaysa süzgeçli sonuç gizlenir."
+            "description": "`report` değerine göre: `site_search` (Web SDK `fr_site_search` terimi, küçük harf, e-posta ve uzun rakam dizisi maskeli), `outbound_links` (`fr_outbound_click` alan adı),\n`file_downloads` (`fr_file_download` dosya adı ve uzantısı), `not_found` (`fr_not_found` sayfa yolu), `search_queries` (arama motorunun yönlendirende gönderdiği sorgu ve motor;\nGoogle, Bing ve DuckDuckGo çoğunlukla göndermez, organik sorgular Search Console bağlıysa `/projects/{id}/search-intelligence/overview` içindedir), `referrer_paths`\n(harici yönlendiren alan adı ve yolu), `pixel_events` (site pikselleri: ağ ve pikselin olay adı; gelire ve satın alma sayısına karışmaz). Değer başına olay, tekil aktör ve oturum; en çok 50 satır. Süzgeç olayın kendi boyut değerine uygulanır. Toplam ve her satır en az k tekil\naktör içermelidir; eşik altı değer adıyla dönmez, satırlar ikincil gizlemeyle tek `__below_k__` satırında toplanır; süzgecin tümleyeni k altındaysa süzgeçli sonuç gizlenir."
           },
           "response": []
         },
@@ -6266,7 +6422,7 @@
                   "key": "filter",
                   "value": "",
                   "disabled": true,
-                  "description": "`alan:değer`; tekrarlanabilir, en çok 10. Alanlar: platform, locale, sdk_version, country, device_class, browser, os, referrer_class, traffic_source, channel, utm_source, utm_medium, utm_campaign, utm_term, utm_content, app_version, app_build, os_version, browser_version, timezone, screen_class, referrer_path, search_engine_query, click_id_type."
+                  "description": "`alan:değer`; tekrarlanabilir, en çok 10. Alanlar: platform, locale, sdk_version, country, region, city, device_class, browser, os, referrer_class, traffic_source, channel, utm_source, utm_medium, utm_campaign, utm_term, utm_content, app_version, app_build, os_version, browser_version, timezone, screen_class, referrer_path, search_engine_query, click_id_type."
                 },
                 {
                   "key": "source_id",
@@ -7347,6 +7503,179 @@
           "response": []
         },
         {
+          "name": "Özel panolar (scope metrics:read)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/projects/:id/dashboards",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "projects",
+                ":id",
+                "dashboards"
+              ],
+              "variable": [
+                {
+                  "key": "id",
+                  "value": "{{project_id}}"
+                }
+              ]
+            },
+            "description": "UI-068. Yalnız kart tanımları ve sırası saklanır; değerler her açılışta `GET /v1/metrics/query` ile okunur ve k-eşiği orada uygulanır."
+          },
+          "response": []
+        },
+        {
+          "name": "Özel pano ekle (scope projects:write)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/projects/:id/dashboards",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "projects",
+                ":id",
+                "dashboards"
+              ],
+              "variable": [
+                {
+                  "key": "id",
+                  "value": "{{project_id}}"
+                }
+              ]
+            },
+            "description": "Özel pano ekle (scope projects:write)",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Özel pano (scope metrics:read)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/projects/:id/dashboards/:dashboardId",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "projects",
+                ":id",
+                "dashboards",
+                ":dashboardId"
+              ],
+              "variable": [
+                {
+                  "key": "id",
+                  "value": "{{project_id}}"
+                },
+                {
+                  "key": "dashboardId",
+                  "value": ""
+                }
+              ]
+            },
+            "description": "Özel pano (scope metrics:read)"
+          },
+          "response": []
+        },
+        {
+          "name": "Özel panonun adını ya da kartlarını değiştir (scope projects:write)",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/projects/:id/dashboards/:dashboardId",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "projects",
+                ":id",
+                "dashboards",
+                ":dashboardId"
+              ],
+              "variable": [
+                {
+                  "key": "id",
+                  "value": "{{project_id}}"
+                },
+                {
+                  "key": "dashboardId",
+                  "value": ""
+                }
+              ]
+            },
+            "description": "Özel panonun adını ya da kartlarını değiştir (scope projects:write)",
+            "body": {
+              "mode": "raw",
+              "raw": "{}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Özel panoyu sil (scope projects:write)",
+          "request": {
+            "method": "DELETE",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/projects/:id/dashboards/:dashboardId",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "projects",
+                ":id",
+                "dashboards",
+                ":dashboardId"
+              ],
+              "variable": [
+                {
+                  "key": "id",
+                  "value": "{{project_id}}"
+                },
+                {
+                  "key": "dashboardId",
+                  "value": ""
+                }
+              ]
+            },
+            "description": "Özel panoyu sil (scope projects:write)"
+          },
+          "response": []
+        },
+        {
           "name": "Kayıtlı rapor tanımı (scope metrics:read)",
           "request": {
             "method": "GET",
@@ -7554,6 +7883,117 @@
           "response": []
         },
         {
+          "name": "Boş workspace'i kalıcı sil (scope projects:write; owner ve admin)",
+          "request": {
+            "method": "DELETE",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/workspaces/:id",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "workspaces",
+                ":id"
+              ],
+              "variable": [
+                {
+                  "key": "id",
+                  "value": "{{project_id}}"
+                }
+              ]
+            },
+            "description": "Yalnız varsayılan olmayan ve içinde hiç varlık kalmamış workspace silinir; silinmek üzere bekleyen proje de varlık sayılır\n(409 `workspace_not_empty`, gövdede `asset_count`). Varsayılan workspace silinmez (409 `default_workspace_not_deletable`).\n`confirm_name` workspace adıyla birebir aynı olmalıdır (400 `workspace_name_mismatch`). İçindeki boş ürün grupları birlikte\nsilinir. Geri alınamaz; veri kaybolmaz, yalnız ad ve boş gruplar kalkar ve workspace tavanında yer açılır. Önce\n`POST /workspaces/{id}/move-assets` ile varlıklar taşınır. Başka kiracının workspace'i 404. Proje bazlı erişimi olan üye 403.\nDenetim kaydı `workspace.deleted` (ad yazılmaz).",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"confirm_name\": \"\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Organizasyon (kiracı) adını değiştir (yalnız sahibin kullanıcı oturumu)",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/organization",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "organization"
+              ]
+            },
+            "description": "Ad panelde portföy başlığında, kullanıcı menüsünde ve çalışma alanı seçicisinde görünür; workspace adından ayrıdır\n(`PATCH /workspaces/{id}`). Kayıttaki kuralla aynı: 1-120 karakter. Sahip olmayan rol, API anahtarı, OAuth ve uygulama\ntoken'ı 403 (`organization_owner_required` ya da `api_key_route_not_allowed`). Denetim kaydı `organization.renamed` (ad yazılmaz).",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Workspace'in bütün varlıklarını başka workspace'e taşı (scope projects:write; owner ve admin)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/workspaces/:id/move-assets",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "workspaces",
+                ":id",
+                "move-assets"
+              ],
+              "variable": [
+                {
+                  "key": "id",
+                  "value": "{{project_id}}"
+                }
+              ]
+            },
+            "description": "Kaynaktaki bütün varlıklar (arşivli ve silinmek üzere olanlar dahil) ve ürün grupları tek işlemde hedefe taşınır. Hedefte aynı\nadlı (büyük-küçük harf farksız) ürün grubu varsa kaynak grubun varlıkları ona bağlanır ve kaynak grup silinir\n(`merged_group_count`); öteki gruplar adıyla taşınır (`moved_group_count`). Varlıkların durumu, ortamı, anahtarları ve verisi\ndeğişmez. Hedef arşivliyse 409 `workspace_archived`; kaynak arşivli olabilir. Kaynak ve hedef aynıysa 409 `workspace_move_same`.\nBaşka kiracının workspace'i 404. Geri alınabilir (ters yönde aynı uç). Denetim kaydı `workspace.assets_moved`.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"target_workspace_id\": \"\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
           "name": "Ürün grupları (scope projects:read veya workspace:read)",
           "request": {
             "method": "GET",
@@ -7602,7 +8042,7 @@
                 "product-groups"
               ]
             },
-            "description": "Ad workspace içinde benzersizdir (409 `product_group_name_taken`). Arşivli workspace'e eklenmez (409 `workspace_archived`).\nKiracı tavanı `SAAS_API_TENANT_MAX_PRODUCT_GROUPS` (varsayılan 20) aşılırsa 429 `tenant_product_group_quota_exceeded`.\nSilme yoktur; bağ varlık üzerinden kaldırılır. Denetim kaydı `product_group.created`.",
+            "description": "Ad workspace içinde benzersizdir (409 `product_group_name_taken`). Arşivli workspace'e eklenmez (409 `workspace_archived`).\nKiracı tavanı `SAAS_API_TENANT_MAX_PRODUCT_GROUPS` (varsayılan 20) aşılırsa 429 `tenant_product_group_quota_exceeded`.\nSilme `DELETE /product-groups/{id}` ile (varlıklar silinmez, bağ kalkar). Denetim kaydı `product_group.created`.",
             "body": {
               "mode": "raw",
               "raw": "{\n  \"workspace_id\": \"\",\n  \"name\": \"\"\n}",
@@ -7651,6 +8091,31 @@
                 }
               }
             }
+          },
+          "response": []
+        },
+        {
+          "name": "Ürün grubunu sil (scope projects:write; owner ve admin)",
+          "request": {
+            "method": "DELETE",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/product-groups/:id",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "product-groups",
+                ":id"
+              ],
+              "variable": [
+                {
+                  "key": "id",
+                  "value": "{{project_id}}"
+                }
+              ]
+            },
+            "description": "Grup yalnız varlıkları bir araya getiren etikettir: içindeki varlıklar (silinmek üzere olanlar dahil) silinmez, yalnız grup bağı\nkaldırılır; verileri ve anahtarları değişmez. Arşivli workspace'teki grup da silinebilir. Başka kiracının grubu 404. Proje bazlı\nerişimi olan üye 403. Denetim kaydı `product_group.deleted`."
           },
           "response": []
         },
@@ -7997,7 +8462,7 @@
           "response": []
         },
         {
-          "name": "Facebook uygulama kimliği ve çözme anahtarını kaydet (scope links:write)",
+          "name": "Facebook uygulama kimliği ve çözme anahtarını kaydet (scope links:write; MCP OAuth projects:write)",
           "request": {
             "method": "PUT",
             "header": [
@@ -8029,7 +8494,7 @@
                 }
               ]
             },
-            "description": "app_id 5–20 rakam; decryption_key 64 onaltılı karakter (400 meta_referrer_invalid). Anahtar SAAS_API_SECRET_KEY ile şifreli saklanır; sunucu sırrı\nyoksa 503 secret_key_not_configured. Anahtar verilmezse mevcut anahtar korunur.",
+            "description": "app_id 5–20 rakam; decryption_key 64 onaltılı karakter (400 meta_referrer_invalid). Anahtar SAAS_API_SECRET_KEY ile şifreli saklanır; sunucu sırrı\nyoksa 503 secret_key_not_configured. Anahtar verilmezse mevcut anahtar korunur.\n\nMCP (OAuth) kimliği (`connect_meta_install_referrer`): reklam ağı sırlarıyla aynı kapsam (`projects:write`, owner ve admin), açık onay\nbaşlığı, iki adımlı doğrulamalı hesapta taze panel doğrulaması ve reklam ağı saatlik sayacı. Yalnız anahtar kayıtlı değilken kurar: kayıtlı\nanahtarın üzerine yazma ya da uygulama kimliğini değiştirme 409 `meta_referrer_key_exists` alır (değişiklik panelde). Mobil REST token'ı bu\nuca giremez.",
             "body": {
               "mode": "raw",
               "raw": "{\n  \"app_id\": \"\"\n}",
@@ -9177,6 +9642,117 @@
           "response": []
         },
         {
+          "name": "Uygulama değerlerini mağazadan ve yayımlanmış dosyadan otomatik bulur (scope links:read)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/projects/:id/mobile-apps/detect?input=",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "projects",
+                ":id",
+                "mobile-apps",
+                "detect"
+              ],
+              "query": [
+                {
+                  "key": "input",
+                  "value": "",
+                  "disabled": false
+                },
+                {
+                  "key": "platform",
+                  "value": "",
+                  "disabled": true
+                }
+              ],
+              "variable": [
+                {
+                  "key": "id",
+                  "value": "{{project_id}}"
+                }
+              ]
+            },
+            "description": "Girdi App Store / Google Play adresi, bundle id, paket adı ya da site adresidir. App Store değerleri Apple iTunes Lookup'tan, Google Play\ndeğerleri herkese açık ayrıntı sayfasından okunur (resmî hesapsız okuma API'si yoktur). Apple Team ID ve Android SHA-256 imza parmak izi\nmağazada yoktur: geliştiricinin sitesinde yayımlanmış ilişkilendirme dosyasında bulunursa `ESTIMATED` öneri döner, bulunamazsa `missing`\nlistesinde resmî bulunma yeriyle döner. Dış istekler SSRF korumalı ve zaman aşımlıdır; mağaza sonucu 15 dakika önbelleklidir. Kayıt\naçmaz. Kiracı başına dakikalık sınır 429 `app_detect_rate_limited`."
+          },
+          "response": []
+        },
+        {
+          "name": "Deep link kurulum paketi; beklenen AASA/assetlinks, Xcode ve AndroidManifest parçaları, kayıtlı son denetim (scope links:read)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/projects/:id/deep-links",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "projects",
+                ":id",
+                "deep-links"
+              ],
+              "query": [
+                {
+                  "key": "site_path",
+                  "value": "",
+                  "disabled": true
+                }
+              ],
+              "variable": [
+                {
+                  "key": "id",
+                  "value": "{{project_id}}"
+                }
+              ]
+            },
+            "description": "Feralin hostlarında (proje kısa link alt alanı, DNS doğrulanmış alanlar) dosyayı link-router bu projenin kaydından üretir; projenin web\nkaynağı sitelerinde dosyayı site sahibi yayımlar. Dış istek yapmaz; son canlı denetim sonucu `last_check` içindedir (7 günden eskiyse STALE)."
+          },
+          "response": []
+        },
+        {
+          "name": "Deep link dosyalarının canlı denetimi; sonuç saklanır (scope links:read)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/projects/:id/deep-links/verify",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "projects",
+                ":id",
+                "deep-links",
+                "verify"
+              ],
+              "query": [
+                {
+                  "key": "host",
+                  "value": "",
+                  "disabled": true
+                },
+                {
+                  "key": "site_path",
+                  "value": "",
+                  "disabled": true
+                }
+              ],
+              "variable": [
+                {
+                  "key": "id",
+                  "value": "{{project_id}}"
+                }
+              ]
+            },
+            "description": "Feralin hostları ve projenin site hostları gerçek HTTP ile okunur (yönlendirme başarısızlık, özel ağ adresi reddedilir, 128 KB sınır).\nApple dosyasında `TeamID.bundleId`, Android dosyasında paket adı ve kayıtlı her SHA-256 parmak izi aranır. `host` verilirse projenin kendi\nhostu olmalıdır (aksi 404 `deep_link_host_unknown`). Apple CDN ve cihaz doğrulaması ölçülemez (`BLOCKED_EXTERNAL`). Kiracı başına\ndakikalık sınır 429 `association_check_rate_limited`."
+          },
+          "response": []
+        },
+        {
           "name": "Projenin uygulama kimlikleri (scope links:read)",
           "request": {
             "method": "GET",
@@ -9320,6 +9896,78 @@
               ]
             },
             "description": "Uygulama kimliğini sil (scope links:write)"
+          },
+          "response": []
+        },
+        {
+          "name": "App Store kimliği sahipliğini şimdi denetle (scope links:write)",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/projects/:id/mobile-apps/:appId/verify-ownership",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "projects",
+                ":id",
+                "mobile-apps",
+                ":appId",
+                "verify-ownership"
+              ],
+              "variable": [
+                {
+                  "key": "id",
+                  "value": "{{project_id}}"
+                },
+                {
+                  "key": "appId",
+                  "value": ""
+                }
+              ]
+            },
+            "description": "Sahiplik zaten saatte bir kendiliğinden denetlenir; bu uç beklemeden denetler. Kanıt App Store Connect bağlantısı, mağaza bildirim anahtarı, doğrulanmış alan ya da sitedeki Feralin kodudur. Kanıt yoksa kayıt beklemede kalır ve neden `ownership_check.reason` alanında yazar. Dakikada en çok 10 denetim; aşılırsa 429 `app_ownership_rate_limited`."
+          },
+          "response": []
+        },
+        {
+          "name": "MMP farkı; önceki ölçüm aracının (Adjust, Appfigures) kurulumları ile Feralin ilk açılışları yan yana (scope attribution:read; MCP get_report mmp_gap)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/projects/:id/mmp-compare",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "projects",
+                ":id",
+                "mmp-compare"
+              ],
+              "query": [
+                {
+                  "key": "from",
+                  "value": "",
+                  "disabled": true,
+                  "description": "UTC günü (YYYY-MM-DD) ya da ISO 8601 tarih-saat (UTC gününe indirgenir)"
+                },
+                {
+                  "key": "to",
+                  "value": "",
+                  "disabled": true,
+                  "description": "UTC günü (YYYY-MM-DD) ya da ISO 8601 tarih-saat; aralık en çok 400 gün"
+                }
+              ],
+              "variable": [
+                {
+                  "key": "id",
+                  "value": "{{project_id}}"
+                }
+              ]
+            },
+            "description": "Sağlayıcı × platform hücresinde aracın günlük kurulumu (`mmp_installs_daily`; Adjust `installs`, Appfigures `downloads`) ve Feralin `installs` tanımı (`app_first_open`,\nkurulum başına tekil, UTC günü, Test Lab hariç). İkisi TOPLANMAZ: `difference` = Feralin − araç, `ratio` = Feralin / araç. Feralin sayısı k-eşiğinin altındaysa null.\n`likely_reasons` sabit kodlardır (attribution_window, reinstall_counting, sdk_coverage, first_open_vs_download, reporting_timezone, reattribution, organic_vs_paid_scope,\ntest_traffic); fark ±%10 içindeyse boştur. Sınıf ESTIMATED (araç rakamı sağlayıcı beyanı). Kaynak yoksa `not_connected`, satır yoksa `awaiting_first_sync`.\nVarsayılan aralık dünden geriye 30 gün."
           },
           "response": []
         },
@@ -13786,7 +14434,7 @@
                 }
               ]
             },
-            "description": "Salt okunur kaynaklar (Google Ads, Meta, TikTok, Microsoft Advertising, Apple Search Ads). Kimlik bilgisi hiçbir yanıtta dönmez."
+            "description": "Salt okunur kaynaklar (Google Ads, Meta, TikTok, Microsoft Advertising, Apple Search Ads, Unity Ads, AppLovin Ads, Snapchat, Pinterest, LinkedIn, X). Kimlik bilgisi hiçbir yanıtta dönmez.\n`providers[]` her sağlayıcı için hesabın hangi alanla verildiğini (`account_field`), kimliğin nasıl girildiğini (`connect_via`:\n`oauth_connection` panelde kurulmuş bağlantı, `credential` müşterinin sağlayıcı konsolunda ürettiği kimlik) ve gereken kimlik alan\nadlarını (`credential_fields`) söyler. MCP (OAuth) kimliği (28 Kasım 2026, ADR-0002 §9 \"Reklam hesabı bağlantısı\"):\n`list_ad_accounts` aracının delege okumasıdır (OAuth kapsamı `revenue:read`)."
           },
           "response": []
         },
@@ -13818,7 +14466,7 @@
                 }
               ]
             },
-            "description": "`google_ads`: mevcut OAuth bağlantısı (`connection_id`). Diğerleri: `account_id` ve `credential` (AES-256-GCM ile şifrelenir). Sağlayıcı kimliği reddederse 422\n`ad_spend_credential_rejected` ve kaynak yazılmaz. Yalnız rapor uçları okunur; reklam yazma, bütçe ya da teklif değişikliği yoktur. Denetim: `ad_spend.source.create`.",
+            "description": "`google_ads`: mevcut OAuth bağlantısı (`connection_id`). Diğerleri: `account_id` ve `credential` (AES-256-GCM ile şifrelenir). Sağlayıcı kimliği reddederse 422\n`ad_spend_credential_rejected` ve kaynak yazılmaz. Yalnız rapor uçları okunur; reklam yazma, bütçe ya da teklif değişikliği yoktur. Denetim: `ad_spend.source.create`.\nAynı proje, sağlayıcı ve hesap için ikinci ekleme 409 `ad_spend_source_exists` (iptal edilmiş kaynak için de; var olan kaynağın kimliği\ndeğiştirilemez, güncelleme ucu yoktur).\n\nMCP (OAuth) kimliği (28 Kasım 2026, ADR-0002 §9 \"Reklam hesabı bağlantısı\"; `connect_ad_account`, OAuth kapsamı `projects:write`):\nkimlik taşıyan ekleme reklam ağı dönüşüm hedefiyle aynı kapıdan geçer: `X-Feralin-Secret-Transfer: direct` başlığı (yoksa 403\n`ad_secret_transfer_ack_required`), iki adımlı doğrulamalı hesapta son 5 dakikada panel doğrulaması (403 `member_step_up_required`),\nortak saatlik sınır (429 `ad_network_write_limit`). `google_ads` (`connection_id`) kimlik taşımaz: yalnız saatlik sınır. OAuth\nkimliğinde başarısız deneme de denetime yazılır (sonuç `failure`) ve sayılır. İptal (DELETE) OAuth'a kapalıdır.",
             "body": {
               "mode": "raw",
               "raw": "{}",
@@ -13892,7 +14540,525 @@
                 }
               ]
             },
-            "description": "İlk eşitleme son 30 günü, sonrakiler son kapsanan günden 7 gün geriden (sağlayıcı düzeltmeleri) dünkü güne kadar okur; upsert olduğundan tekrar çalıştırmak aynı satırları yazar."
+            "description": "İlk eşitleme son 30 günü, sonrakiler son kapsanan günden 7 gün geriden (sağlayıcı düzeltmeleri) dünkü güne kadar okur; upsert olduğundan tekrar çalıştırmak aynı satırları yazar.\nMCP (OAuth) kimliği (`sync_ad_account`): reklam ağı işlemlerinin ortak saatlik sınırı uygulanır (429 `ad_network_write_limit`) ve\neşitleme denetime yazılır (`ad_spend.source.sync`, sonuç `success` ya da `failure`)."
+          },
+          "response": []
+        },
+        {
+          "name": "Reklam geliri mutabakat kaynakları (AppLovin MAX, Unity LevelPlay; scope projects:read)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/projects/:id/ad-revenue/sources",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "projects",
+                ":id",
+                "ad-revenue",
+                "sources"
+              ],
+              "variable": [
+                {
+                  "key": "id",
+                  "value": "{{project_id}}"
+                }
+              ]
+            },
+            "description": "Ağın (mediation) tahmini gelir raporunu okuyan salt okunur kaynaklar. Anahtar hiçbir yanıtta dönmez; `account_id` anahtarın parmak izidir.\nOAuth (MCP) kimliğine açık değildir; mutabakat sonucu `GET /projects/{id}/ad-revenue` raporundadır."
+          },
+          "response": []
+        },
+        {
+          "name": "Reklam geliri mutabakat kaynağı ekler; dünkü gün okunarak bağlantı doğrulanır (scope projects:write)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/projects/:id/ad-revenue/sources",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "projects",
+                ":id",
+                "ad-revenue",
+                "sources"
+              ],
+              "variable": [
+                {
+                  "key": "id",
+                  "value": "{{project_id}}"
+                }
+              ]
+            },
+            "description": "`applovin_max` {app_keys, credential:{api_key}} (Report Key; `GET https://r.applovin.com/maxReport`, 45 günlük pencere, belge \"in USD\", UTC);\n`unity_levelplay` {app_keys, credential:{secret_key, refresh_token}} (para birimi belgede yok: USD VARSAYIMDIR, `currency_basis: assumed`, gerçek hesapla doğrulanmadı; (taşıyıcı jeton `GET /partners/publisher/auth`, rapor `GET /levelPlay/reporting/v1`, saatte 8.000 istek).\nAnahtar AES-256-GCM ile şifrelenir. Sağlayıcı reddederse 422 `ad_revenue_credential_rejected`, oran sınırında 429 `ad_revenue_rate_limited`,\naynı anahtar ikinci kez 409 `ad_revenue_source_exists`. Denetim: `ad_revenue.source.create`.",
+            "body": {
+              "mode": "raw",
+              "raw": "{}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Kaynağın uygulama eşlemesini (app_keys) değiştirir (scope projects:write)",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/projects/:id/ad-revenue/sources/:sourceId",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "projects",
+                ":id",
+                "ad-revenue",
+                "sources",
+                ":sourceId"
+              ],
+              "variable": [
+                {
+                  "key": "id",
+                  "value": "{{project_id}}"
+                },
+                {
+                  "key": "sourceId",
+                  "value": ""
+                }
+              ]
+            },
+            "description": "Eşlemeden çıkan uygulamaların okunmuş satırları silinir, `covered_through` sıfırlanır: sonraki eşitleme son 30 günü yeni eşlemeyle okur.\nKimlik değişmez. Denetim: `ad_revenue.source.update`.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"app_keys\": []\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Mutabakat kaynağını iptal eder; anahtar silinir, okunmuş ağ satırları kalır (scope projects:write)",
+          "request": {
+            "method": "DELETE",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/projects/:id/ad-revenue/sources/:sourceId",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "projects",
+                ":id",
+                "ad-revenue",
+                "sources",
+                ":sourceId"
+              ],
+              "variable": [
+                {
+                  "key": "id",
+                  "value": "{{project_id}}"
+                },
+                {
+                  "key": "sourceId",
+                  "value": ""
+                }
+              ]
+            },
+            "description": "Mutabakat kaynağını iptal eder; anahtar silinir, okunmuş ağ satırları kalır (scope projects:write)"
+          },
+          "response": []
+        },
+        {
+          "name": "Mutabakat kaynağını şimdi eşitler (scope projects:write)",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/projects/:id/ad-revenue/sources/:sourceId/sync",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "projects",
+                ":id",
+                "ad-revenue",
+                "sources",
+                ":sourceId",
+                "sync"
+              ],
+              "variable": [
+                {
+                  "key": "id",
+                  "value": "{{project_id}}"
+                },
+                {
+                  "key": "sourceId",
+                  "value": ""
+                }
+              ]
+            },
+            "description": "İlk eşitleme son 30 günü, sonrakiler son kapsanan günden 7 gün geriden dünkü güne kadar okur ve üzerine yazar (ağın gecikmeli düzeltmeleri).\nSağlayıcı 429 dönerse (`Retry-After` uygulanarak yeniden denendikten sonra) 429 `ad_revenue_rate_limited` ve kaynak bir saat zamanlanmış turda bekler. Bekleme süresince ve son eşitlemeden sonraki 60 saniye içinde elle eşitleme de 429 alır (`ad_revenue_rate_limited`, `ad_revenue_sync_too_soon`)."
+          },
+          "response": []
+        },
+        {
+          "name": "Türkiye ödeme sağlayıcısı ve pazar yeri kaynakları (iyzico, PayTR, Trendyol, Hepsiburada, n11, Çiçeksepeti, ikas; scope projects:read)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/projects/:id/tr-commerce/sources",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "projects",
+                ":id",
+                "tr-commerce",
+                "sources"
+              ],
+              "variable": [
+                {
+                  "key": "id",
+                  "value": "{{project_id}}"
+                }
+              ]
+            },
+            "description": "Salt okunur kaynaklar ve sağlayıcıların istediği kimlik alanlarının ADLARI (değer değil). Kimlik hiçbir yanıtta dönmez; `account_ref` sır olmayan\nhesap göstergesidir (mağaza/satıcı numarası, ikas mağaza adı ya da anahtarın parmak izi). OAuth (MCP) kimliği raporları `get_report` ile okur;\nbu liste ve yazma uçları MCP'ye açık değildir."
+          },
+          "response": []
+        },
+        {
+          "name": "Kaynak ekler; dünkü gün okunarak bağlantı doğrulanır (scope projects:write)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/projects/:id/tr-commerce/sources",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "projects",
+                ":id",
+                "tr-commerce",
+                "sources"
+              ],
+              "variable": [
+                {
+                  "key": "id",
+                  "value": "{{project_id}}"
+                }
+              ]
+            },
+            "description": "Gövde `provider`'a göre: `iyzico` {credential:{api_key, secret_key}} (IYZWSv2 imzası; `GET /v2/reporting/payment/transactions`);\n`paytr` {credential:{merchant_id, merchant_key, merchant_salt}} (`POST /rapor/islem-dokumu`, paytr_token HMAC-SHA256, aralık ≤ 3 gün);\n`trendyol` {credential:{seller_id, api_key, api_secret}}; `hepsiburada` {credential:{merchant_id, username, service_key}};\n`n11` {credential:{app_key, app_secret}}; `ciceksepeti` {credential:{seller_id, api_key}}; `ikas` {credential:{store, client_id, client_secret}}\n(mağazaya ait özel uygulama, client_credentials). Kimlik AES-256-GCM ile şifrelenir. Sağlayıcı reddederse 422 `tr_commerce_credential_rejected`,\noran sınırında 429 `tr_commerce_rate_limited`, aynı hesap ikinci kez 409 `tr_commerce_source_exists`, bağlantı denemesi sınırında 429 `connector_connect_limited`.\nPanel oturumunda taze iki adımlı doğrulama ister (403 `member_step_up_required`). OAuth (MCP) kimliği 403. Denetim: `tr_commerce.source.create`.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"provider\": \"iyzico\",\n  \"credential\": {}\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Kaynağı iptal eder; kimlik silinir, okunmuş satırlar kalır (scope projects:write)",
+          "request": {
+            "method": "DELETE",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/projects/:id/tr-commerce/sources/:sourceId",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "projects",
+                ":id",
+                "tr-commerce",
+                "sources",
+                ":sourceId"
+              ],
+              "variable": [
+                {
+                  "key": "id",
+                  "value": "{{project_id}}"
+                },
+                {
+                  "key": "sourceId",
+                  "value": ""
+                }
+              ]
+            },
+            "description": "Kaynağı iptal eder; kimlik silinir, okunmuş satırlar kalır (scope projects:write)"
+          },
+          "response": []
+        },
+        {
+          "name": "Bağlantı testi; saklı kimlikle dünü okur, hiçbir şey yazmaz (scope projects:write)",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/projects/:id/tr-commerce/sources/:sourceId/test",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "projects",
+                ":id",
+                "tr-commerce",
+                "sources",
+                ":sourceId",
+                "test"
+              ],
+              "variable": [
+                {
+                  "key": "id",
+                  "value": "{{project_id}}"
+                },
+                {
+                  "key": "sourceId",
+                  "value": ""
+                }
+              ]
+            },
+            "description": "Bağlantı testi; saklı kimlikle dünü okur, hiçbir şey yazmaz (scope projects:write)"
+          },
+          "response": []
+        },
+        {
+          "name": "Kaynağı şimdi eşitler; eşleşen onaylı tahsilat defterde REAL_VERIFIED olur (scope projects:write)",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/projects/:id/tr-commerce/sources/:sourceId/sync",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "projects",
+                ":id",
+                "tr-commerce",
+                "sources",
+                ":sourceId",
+                "sync"
+              ],
+              "variable": [
+                {
+                  "key": "id",
+                  "value": "{{project_id}}"
+                },
+                {
+                  "key": "sourceId",
+                  "value": ""
+                }
+              ]
+            },
+            "description": "İlk eşitleme son 30 günü, sonrakiler son kapsanan günden 7 gün geriden bugüne kadar okur (Türkiye saati) ve üzerine yazar. Ödeme sağlayıcısında\naynı işlem kimliği ve aynı tutarla onaylı tahsilatı olan SDK satın alması yeniden sınıflama girdisiyle REAL_VERIFIED olur (`reclassified`).\nSağlayıcı 429 dönerse (`Retry-After` uygulanarak yeniden denendikten sonra) 429 `tr_commerce_rate_limited`; kaynak bir saat zamanlanmış turda bekler.\nBekleme sürerken elle eşitleme 429 `tr_commerce_rate_limited`, son eşitlemeden 60 sn geçmeden 429 `tr_commerce_sync_too_soon` (`retry_after_seconds`);\nekleme, test ve elle eşitleme kiracı başına bağlantı denemesi sınırına tabidir (429 `connector_connect_limited`). Ödemede iade/iptal varsa ya da\nkimlik birden çok ödemeyle eşleşiyorsa defter sınıfı yükselmez."
+          },
+          "response": []
+        },
+        {
+          "name": "Organik içerik raporu; YouTube ve TikTok istatistiği ile Feralin oturumları yan yana (scope metrics:read; MCP get_report organic)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/projects/:id/organic-content",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "projects",
+                ":id",
+                "organic-content"
+              ],
+              "query": [
+                {
+                  "key": "from",
+                  "value": "",
+                  "disabled": true,
+                  "description": "UTC günü (YYYY-MM-DD) ya da ISO 8601 tarih-saat (UTC gününe indirgenir)"
+                },
+                {
+                  "key": "to",
+                  "value": "",
+                  "disabled": true,
+                  "description": "UTC günü (YYYY-MM-DD) ya da ISO 8601 tarih-saat; aralık en çok 400 gün"
+                }
+              ],
+              "variable": [
+                {
+                  "key": "id",
+                  "value": "{{project_id}}"
+                }
+              ]
+            },
+            "description": "Bağlı YouTube (`youtube_organic`, Google OAuth; youtube.readonly + yt-analytics.readonly) ve TikTok (`tiktok_organic`, TikTok Login Kit + Display API)\nhesaplarının günlük görüntülenme, izlenme süresi (yalnız YouTube), takipçi/abone değişimi, beğeni, yorum ve paylaşım sayıları ile en çok izlenen 20 içerik\n(herkese açık başlık). Platform rakamları sağlayıcının kendi toplulaştırmasıdır (AGGREGATE, `connector_daily`); Feralin olay metrikleriyle TOPLANMAZ.\nTikTok yalnız güncel toplamları verir (`method: snapshot_delta`): günlük değer ardışık iki anlık görüntünün farkıdır, `spans_days` farkın kapsadığı gün sayısıdır.\n`feralin_traffic`: utm_source ya da yönlendiren alan adı bu platform olan Feralin oturumları (k-eşikli; altında null) ve Smart Link tıklamaları; ayrı bloktur,\nplatform sayılarıyla toplanmaz. Yorum metni, izleyici kimliği, demografi ve jeton dönmez. Varsayılan aralık son 28 gün (bugün dahil)."
+          },
+          "response": []
+        },
+        {
+          "name": "Önceki ölçüm aracı kaynakları (Adjust, Appfigures; scope projects:read)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/projects/:id/mmp-compare/sources",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "projects",
+                ":id",
+                "mmp-compare",
+                "sources"
+              ],
+              "variable": [
+                {
+                  "key": "id",
+                  "value": "{{project_id}}"
+                }
+              ]
+            },
+            "description": "Kaynaklar ve sağlayıcıların istediği kimlik alanlarının ADLARI (değer değil). Anahtar hiçbir yanıtta dönmez; `account_id` anahtarın parmak izidir."
+          },
+          "response": []
+        },
+        {
+          "name": "Kaynak ekler; dünkü gün okunarak anahtar doğrulanır (scope projects:write)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/projects/:id/mmp-compare/sources",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "projects",
+                ":id",
+                "mmp-compare",
+                "sources"
+              ],
+              "variable": [
+                {
+                  "key": "id",
+                  "value": "{{project_id}}"
+                }
+              ]
+            },
+            "description": "Gövde `provider`'a göre: `adjust` {credential: {api_token}, app_filter: [uygulama jetonu]} (Adjust panelinde My profile → API Token; Report Service API,\n`Authorization: Bearer`); `appfigures` {credential: {personal_access_token, client_key?}, app_filter: [ürün kimliği], currency?} (appfigures.com/developers/keys;\nkapsam `private:read`; para birimi Appfigures hesabında seçili olan, verilmezse gelir saklanmaz). Anahtar AES-256-GCM ile şifrelenir ve URL'ye konmaz.\nSağlayıcı reddederse 422 `mmp_credential_rejected`, oran sınırında 429 `mmp_rate_limited`, aynı anahtar ikinci kez 409 `mmp_source_exists`.\nOAuth (MCP) kimliği 403. Denetim: `mmp_compare.source.create`.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"provider\": \"adjust\",\n  \"credential\": {\n    \"api_token\": \"\"\n  },\n  \"app_filter\": []\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Kaynağı iptal eder; anahtar silinir, okunmuş satırlar kalır (scope projects:write)",
+          "request": {
+            "method": "DELETE",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/projects/:id/mmp-compare/sources/:sourceId",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "projects",
+                ":id",
+                "mmp-compare",
+                "sources",
+                ":sourceId"
+              ],
+              "variable": [
+                {
+                  "key": "id",
+                  "value": "{{project_id}}"
+                },
+                {
+                  "key": "sourceId",
+                  "value": ""
+                }
+              ]
+            },
+            "description": "Kaynağı iptal eder; anahtar silinir, okunmuş satırlar kalır (scope projects:write)"
+          },
+          "response": []
+        },
+        {
+          "name": "Kaynağı şimdi eşitler (scope projects:write)",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/projects/:id/mmp-compare/sources/:sourceId/sync",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "projects",
+                ":id",
+                "mmp-compare",
+                "sources",
+                ":sourceId",
+                "sync"
+              ],
+              "variable": [
+                {
+                  "key": "id",
+                  "value": "{{project_id}}"
+                },
+                {
+                  "key": "sourceId",
+                  "value": ""
+                }
+              ]
+            },
+            "description": "İlk eşitleme son 60 günü, sonrakiler son kapsanan günden 7 gün geriden düne kadar okur ve üzerine yazar (araç rakamı atıf penceresiyle gecikmeli kesinleşir).\nSağlayıcı 429 dönerse (`Retry-After` uygulanarak yeniden denendikten sonra) 429 `mmp_rate_limited`; kaynak bir saat zamanlanmış turda bekler. Art arda\neşitleme 429 `mmp_sync_too_soon`. Satırlar Feralin olay metriklerine ve gelir defterine yazılmaz."
           },
           "response": []
         },
@@ -14021,6 +15187,126 @@
           "response": []
         },
         {
+          "name": "Tıklamadan ziyarete: ağın bildirdiği tıklama ile Feralin oturumu, ulaşma oranı, oturum kalitesi ve karantina (scope metrics:read)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/projects/:id/ad-spend/click-to-visit",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "projects",
+                ":id",
+                "ad-spend",
+                "click-to-visit"
+              ],
+              "query": [
+                {
+                  "key": "from",
+                  "value": "",
+                  "disabled": true
+                },
+                {
+                  "key": "to",
+                  "value": "",
+                  "disabled": true
+                },
+                {
+                  "key": "network",
+                  "value": "",
+                  "disabled": true
+                },
+                {
+                  "key": "campaign",
+                  "value": "",
+                  "disabled": true,
+                  "description": "Ağın kampanya kimliği; verilince kampanyanın gün kırılımı da döner."
+                }
+              ],
+              "variable": [
+                {
+                  "key": "id",
+                  "value": "{{project_id}}"
+                }
+              ]
+            },
+            "description": "Reklam ağının günlük kampanya satırlarındaki tıklama (`ad_spend_daily.clicks`, ağın kendi beyanı; Feralin doğrulamaz, `network_clicks_basis: network_reported`)\nile Feralin'in aynı tam UTC günlerde gördüğü oturumlar karşılaştırılır: kampanyanın `utm_campaign` etiketini taşıyan oturum (eşleme kampanya ROAS'ıyla aynı kural:\nkullanıcı eşlemesi, kampanya kimliği, kampanya adı) ve ağın tıklama kimliği türünü (`ttclid`, `fbclid`, `gclid`/`gbraid`/`wbraid`/`gad_source`, `msclkid`)\ntaşıyan oturum. Ulaşma oranı = oturum / tıklama (ESTIMATED; 1'i aşabilir, kırpılmaz); `best_reach_rate` ikisinin büyüğüdür. Oturum kalitesi (etkileşimli oturum,\nsayfa/oturum, ortalama süre, aynı oturumda kayıt ve satın alma) ve Protect karantinası (aynı etiket ya da tıklama türüyle karantinaya alınan oturum, bot payı)\nyan yanadır. Eşleşmeyen kampanya UNKNOWN ve nedenlidir (`reach_reason`); k altı sayı null'dır, sıfır değildir. Ağın günü reklam hesabının saat dilimindedir,\noturum günü UTC'dir (`timezone_note`). Eşik (`settings`) aşılırsa `alerts` dolar ve öneri kartı (`ad_spend_without_sessions`, `ad_click_reach_low`) üretilir.\nHarcama tutarı (`spend`) yalnız kimlik `revenue:read` taşıyorsa döner; aksi halde null ve `revenue_permission: revenue_read_required`. Ürün kararı: `metrics:read`\ntaşıyan her rol (üye dahil) kampanya adını, kampanya kimliğini ve ağın tıklama ve gösterim sayısını görür; para tutarı görmez. Bir gün hücresi k altındaysa\no serinin bütün gün satırları gizlenir (`daily_suppression: secondary_suppression`), dönem toplamı kalır. Harcama bağlantısı yoksa\n`status: no_source` ve `BLOCKED_EXTERNAL`. Kampanya gün kırılımı (`campaigns[].daily`) yalnız `campaign` verildiğinde gelir. Aralık en çok 92 gün, varsayılan son 7 gün."
+          },
+          "response": []
+        },
+        {
+          "name": "Tıklamadan ziyarete uyarı eşiği (scope metrics:read)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/projects/:id/ad-spend/click-to-visit/settings",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "projects",
+                ":id",
+                "ad-spend",
+                "click-to-visit",
+                "settings"
+              ],
+              "variable": [
+                {
+                  "key": "id",
+                  "value": "{{project_id}}"
+                }
+              ]
+            },
+            "description": "Satır yoksa varsayılan döner (%40, 20 tıklama; `is_default` true)."
+          },
+          "response": []
+        },
+        {
+          "name": "Tıklamadan ziyarete uyarı eşiğini yazar (scope projects:write; üye denetim kaydı)",
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/projects/:id/ad-spend/click-to-visit/settings",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "projects",
+                ":id",
+                "ad-spend",
+                "click-to-visit",
+                "settings"
+              ],
+              "variable": [
+                {
+                  "key": "id",
+                  "value": "{{project_id}}"
+                }
+              ]
+            },
+            "description": "`min_reach_rate` 0,05–0,95 arası, yüzde birlik adımla; `min_clicks` 1–100000. Ağın tıklaması `min_clicks` altındaysa uyarı verilmez. Denetim kaydı\n`ad_spend.click_reach_settings.put` (yalnız iki sayı). Göç 0238 (`ad_click_reach_settings`, RLS).",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"min_reach_rate\": 0.05,\n  \"min_clicks\": 1\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
           "name": "Kampanya ↔ utm_campaign eşlemeleri (scope projects:read)",
           "request": {
             "method": "GET",
@@ -14145,6 +15431,73 @@
           "response": []
         },
         {
+          "name": "Shopify zorunlu gizlilik webhook'ları (customers/data_request, customers/redact, shop/redact); imzalı, kimliksiz",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "X-Shopify-Hmac-Sha256",
+                "value": "",
+                "disabled": false
+              },
+              {
+                "key": "X-Shopify-Topic",
+                "value": "",
+                "disabled": false
+              },
+              {
+                "key": "X-Shopify-Shop-Domain",
+                "value": "",
+                "disabled": true
+              },
+              {
+                "key": "X-Shopify-Webhook-Id",
+                "value": "",
+                "disabled": true
+              },
+              {
+                "key": "X-Shopify-Event-Id",
+                "value": "",
+                "disabled": true
+              },
+              {
+                "key": "X-Shopify-Triggered-At",
+                "value": "",
+                "disabled": true
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/integrations/shopify/compliance",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "integrations",
+                "shopify",
+                "compliance"
+              ]
+            },
+            "description": "Shopify uygulama yapılandırmasında üç konu da bu adrese yönlendirilir. Tek kanıt `X-Shopify-Hmac-Sha256` imzasıdır (ham gövdenin\nuygulama istemci sırrıyla HMAC-SHA256'sı, base64); geçersiz ya da eksik imza 401, uygulama tanımlı değilse de 401 (sahte başarı yok).\nFeralin'in Shopify uygulaması bu sürümde müşteri kaydı okumaz: veri isteği ve müşteri silme `no_customer_data_held` olarak kaydedilir.\n`shop/redact` o mağazanın bütün OAuth bağlantılarını kapatır, jetonları ve mağaza alanını siler (`shop_data_deleted`). Kayıtta kişisel\nveri yoktur (konu, mağaza alanı, webhook kimliği, eşleşen bağlantı sayısı, sonuç, gövde özeti). Başlıklar imzalı olmadığından karar imzalı\ngövdeye dayanır: mağaza alanı gövdedeki `shop_domain`'dan alınır ve `X-Shopify-Shop-Domain` ile eşleşmeli (aksi 400 shop_domain_mismatch);\nkonu gövdenin biçimiyle çapraz denetlenir (shop/redact müşteri alanı taşımaz; aksi 400 webhook_topic_mismatch). Tekrar anahtarı konu +\ngövde özetidir (webhook kimliği değiştirilse de aynı içerik ikinci kez işlenmez, `duplicate: true`).",
+            "body": {
+              "mode": "raw",
+              "raw": "{}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "auth": {
+              "type": "noauth"
+            }
+          },
+          "response": []
+        },
+        {
           "name": "Sağlayıcı OAuth callback'i (fr_session çerezi state'i başlatan kullanıcıya ait olmalı; state tek kullanımlık, 10 dk)",
           "request": {
             "method": "GET",
@@ -14175,6 +15528,24 @@
                   "key": "error",
                   "value": "",
                   "disabled": true
+                },
+                {
+                  "key": "auth_code",
+                  "value": "",
+                  "disabled": true,
+                  "description": "TikTok yetki kodu"
+                },
+                {
+                  "key": "shop",
+                  "value": "",
+                  "disabled": true,
+                  "description": "Shopify mağaza alanı"
+                },
+                {
+                  "key": "hmac",
+                  "value": "",
+                  "disabled": true,
+                  "description": "Shopify dönüş imzası"
                 }
               ],
               "variable": [
@@ -14184,7 +15555,7 @@
                 }
               ]
             },
-            "description": "`state` DB'de `DELETE … RETURNING` ile atomik tüketilir; tenant/proje state kaydından türetilir. `fr_session` çerezi\nyoksa veya state'i başlatan kullanıcıya ait değilse token değişimi yapılmaz, bağlantı oluşmaz ve proje kimliği\naçıklanmadan `error=oauth_session_mismatch` ile dönülür. Token değişimi başarılıysa bağlantı `active` olur ve tarayıcı\n`SAAS_API_OAUTH_RETURN_URL` (varsayılan `/app/p/{project}/connectors`) adresine `?connected=<provider>&connection_id=…`\nile, hatada `?error=<kod>&provider=…` ile 302 yönlendirilir.\nHata kodları: invalid_state, oauth_session_mismatch, access_denied, missing_code, refresh_token_missing,\ntoken_exchange_failed, database_not_configured, secret_key_not_configured, provider_not_configured, unknown_provider.",
+            "description": "`state` DB'de `DELETE … RETURNING` ile atomik tüketilir; tenant/proje state kaydından türetilir. `fr_session` çerezi\nyoksa veya state'i başlatan kullanıcıya ait değilse token değişimi yapılmaz, bağlantı oluşmaz ve proje kimliği\naçıklanmadan `error=oauth_session_mismatch` ile dönülür. Token değişimi başarılıysa bağlantı `active` olur ve tarayıcı\n`SAAS_API_OAUTH_RETURN_URL` (varsayılan `/app/p/{project}/connectors`) adresine `?connected=<provider>&connection_id=…`\nile, hatada `?error=<kod>&provider=…` ile 302 yönlendirilir.\nHata kodları: invalid_state, oauth_session_mismatch, access_denied, missing_code, refresh_token_missing,\ntoken_exchange_failed, database_not_configured, secret_key_not_configured, provider_not_configured, unknown_provider,\nredirect_uri_mismatch (state yazıldıktan sonra dönüş adresi değişti), invalid_signature (Shopify HMAC), shop_mismatch (dönen ya da yeniden\nbağlanan mağaza farklı), excess_scope_granted (sağlayıcı yazma/yönetim izni verdi; \"yalnız okuma\" gereği jeton saklanmaz).\n28 Kasım 2026: Google dışı sağlayıcılar (Meta, TikTok, Microsoft Advertising, Snapchat, Pinterest, LinkedIn, Reddit, X, Shopify) aynı uçtan döner.\nTikTok kodu `auth_code` adıyla verir; Shopify dönüşü imzalıdır (`hmac`, `shop`, `timestamp`, `host`; HMAC bütün alanlar üzerinden denetlenir,\n`shop` state'teki mağaza alanıyla birebir eşleşmelidir). 3 Aralık 2026: X artık OAuth 2.0 ve PKCE ile döner (`code`, `state`).\nYeniden yetkilendirmede (`reconnect_connection_id`) aynı bağlantı satırı yeni jetonla `active` olur.",
             "auth": {
               "type": "noauth"
             }
@@ -14214,6 +15585,108 @@
               ]
             },
             "description": "Projenin connector bağlantıları (scope projects:read; token alanları asla dönmez)"
+          },
+          "response": []
+        },
+        {
+          "name": "Müşterinin kendi OAuth uygulamaları ve dönüş adresleri (scope projects:read; sır asla dönmez)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/projects/:id/oauth-apps",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "projects",
+                ":id",
+                "oauth-apps"
+              ],
+              "variable": [
+                {
+                  "key": "id",
+                  "value": "{{project_id}}"
+                }
+              ]
+            },
+            "description": "Müşterinin kendi OAuth uygulamaları ve dönüş adresleri (scope projects:read; sır asla dönmez)"
+          },
+          "response": []
+        },
+        {
+          "name": "Kendi OAuth uygulamasını kaydeder (yalnız kullanıcı oturumu, scope projects:write)",
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/projects/:id/oauth-apps/:provider",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "projects",
+                ":id",
+                "oauth-apps",
+                ":provider"
+              ],
+              "variable": [
+                {
+                  "key": "id",
+                  "value": "{{project_id}}"
+                },
+                {
+                  "key": "provider",
+                  "value": ""
+                }
+              ]
+            },
+            "description": "İstemci sırrı AES-256-GCM ile şifrelenir ve bir daha gösterilmez. Bearer yalnız oturum belirtecidir; hesapta MFA açıksa taze doğrulama\nistenir (403), kiracı başına dakikada 20 deneme (429 `connector_connect_limited`). API anahtarı ve OAuth token'ı (MCP dâhil) 403 `session_required` alır.\nAynı istemci kimliğiyle kayıt sırrı yeniler; bağlantı varken istemci kimliği değiştirilemez (409 `oauth_app_in_use`).",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"client_id\": \"\",\n  \"client_secret\": \"\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Kendi OAuth uygulamasını kaldırır (yalnız kullanıcı oturumu, scope projects:write)",
+          "request": {
+            "method": "DELETE",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/projects/:id/oauth-apps/:provider",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "projects",
+                ":id",
+                "oauth-apps",
+                ":provider"
+              ],
+              "variable": [
+                {
+                  "key": "id",
+                  "value": "{{project_id}}"
+                },
+                {
+                  "key": "provider",
+                  "value": ""
+                }
+              ]
+            },
+            "description": "Uygulamayı kullanan bağlantı varken 409 `oauth_app_in_use`; yarım kalan yetki istekleri de silinir."
           },
           "response": []
         },
@@ -14349,6 +15822,10 @@
             "method": "POST",
             "header": [
               {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
                 "key": "Idempotency-Key",
                 "value": "",
                 "disabled": true
@@ -14377,7 +15854,127 @@
                 }
               ]
             },
-            "description": "Dev token ve proje anahtarı 403 `session_required` alır: state başlatan kullanıcıya bağlanır ve callback aynı\nkullanıcının `fr_session` çerezini ister.\n`SAAS_API_SECRET_KEY` yoksa 503 `secret_key_not_configured`; Google env yoksa 503 `provider_not_configured`\n(yanıtta `missing_env`, `redirect_uri` ve Google Cloud Console `setup_steps`); planlı sağlayıcı 501\n`provider_not_implemented`; katalog dışı 404 `provider_not_found`."
+            "description": "Dev token ve proje anahtarı 403 `session_required` alır: state başlatan kullanıcıya bağlanır ve callback aynı\nkullanıcının `fr_session` çerezini ister.\n`SAAS_API_SECRET_KEY` yoksa 503 `secret_key_not_configured`; Google env yoksa 503 `provider_not_configured`\n(yanıtta `missing_env`, `redirect_uri` ve Google Cloud Console `setup_steps`); planlı sağlayıcı 501\n`provider_not_implemented`; katalog dışı 404 `provider_not_found`.\n28 Kasım 2026 (genel OAuth istemcisi): Meta Ads (`ads_read`, kısa jeton 60 günlüğe çevrilir), TikTok Ads, Microsoft Advertising (PKCE),\nSnapchat Ads, Pinterest Ads, LinkedIn Ads, Reddit Ads, X Ads (OAuth 1.0a) ve Shopify (`read_orders,read_products`; `shop` zorunlu, yalnız\n`<ad>.myshopify.com`, aksi 422 `shop_domain_invalid`) da bu uçtan başlar. Yalnız okuma kapsamı istenir. Uygulama kimliği env'de yoksa 503\n`provider_not_configured` (yanıtta yalnız env adları ve sağlayıcı konsol adımları). Dönüş adresi istekten alınmaz, sunucu yapılandırmasıdır.\n3 Aralık 2026 (tek onayla çoklu bağlama, yalnız Google): `bundle` verilirse birleşik salt okuma kapsamı tek onayda istenir ve yalnız\nkullanıcının izin verdiği her bağlayıcı için bir bağlantı kurulur; izin verilmeyenler dönüşte `declined` olur, hiçbiri verilmezse\n`no_scope_granted`. Yoldaki sağlayıcı yalnız kayıtlı dönüş adresini belirler. Dönüşte doğru hesap proje alan adı ya da uygulama kimliğiyle\nkesin eşleşirse (ya da tek hesapsa) otomatik seçilir, belirsizse kullanıcıya bırakılır. Başka sağlayıcı ya da yeniden bağlamayla birlikte\n422 `oauth_bundle_invalid`.",
+            "body": {
+              "mode": "raw",
+              "raw": "{}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Hesabı seçilmemiş bağlantıları otomatik tamamla (yalnız kullanıcı oturumu, scope projects:write)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Idempotency-Key",
+                "value": "",
+                "disabled": true
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/projects/:id/connections/auto-setup",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "projects",
+                ":id",
+                "connections",
+                "auto-setup"
+              ],
+              "variable": [
+                {
+                  "key": "id",
+                  "value": "{{project_id}}"
+                }
+              ]
+            },
+            "description": "Projenin etkin, hesabı seçilmemiş OAuth bağlantıları için hesap listesi okunur; hesap yalnız projenin alan adı ya da uygulama kimliğiyle\nkesin eşleşirse (ya da tek hesapsa) seçilir. Belirsizse `needs_choice` döner ve hiçbir şey seçilmez. Seçilen Google Ads hesabının harcama\nkaynağı kurulur, ilk eşitleme arka planda başlar. Kiracı başına dakikada 20 bağlanma denemesi sınırına tabidir (429 `connector_connect_limited`)."
+          },
+          "response": []
+        },
+        {
+          "name": "Shopify geçmiş sipariş içe aktarma işleri ve ilerlemesi",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/projects/:id/connections/:cid/shopify-backfills",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "projects",
+                ":id",
+                "connections",
+                ":cid",
+                "shopify-backfills"
+              ],
+              "variable": [
+                {
+                  "key": "id",
+                  "value": "{{project_id}}"
+                },
+                {
+                  "key": "cid",
+                  "value": ""
+                }
+              ]
+            },
+            "description": "Bağlantının son 10 içe aktarma işi (en yenisi önce). Sayılar ve durum kodudur; jeton, müşteri adı, e-posta, adres ve satır kalemi yoktur. `read_orders` kapsamı Shopify'da son 60 günü verir (`read_all_orders` istenmez): seçenekler `day_options`. Kapsam projects:read."
+          },
+          "response": []
+        },
+        {
+          "name": "Shopify geçmiş siparişlerini içe al",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/projects/:id/connections/:cid/shopify-backfills",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "projects",
+                ":id",
+                "connections",
+                ":cid",
+                "shopify-backfills"
+              ],
+              "variable": [
+                {
+                  "key": "id",
+                  "value": "{{project_id}}"
+                },
+                {
+                  "key": "cid",
+                  "value": ""
+                }
+              ]
+            },
+            "description": "OAuth jetonuyla Admin GraphQL `orders` (2026-10) sayfa sayfa okunur; ödenmiş sipariş `purchase`, iade `refund` olarak ticaret defterine REAL_VERIFIED yazılır (kanıt `shopify_admin_api`). İşlem kimliği imzalı webhook'la aynıdır (`shopify:order:<id>`): aynı sipariş iki kez sayılmaz. Okuma arka planda sürer (202); ilerleme GET ile okunur. Bağlantı başına tek etkin iş (409 `shopify_backfill_running`). Siparişler reklam tıklamasına bağlanmaz. Kapsam projects:write; denetim kaydına düşer.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"days\": 7\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
           },
           "response": []
         },
@@ -15305,6 +16902,172 @@
           "response": []
         },
         {
+          "name": "Tarayıcı pikseli yapılandırması; web SDK piksel modülü, herkese açık proje anahtarıyla (scope events:write)",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "If-None-Match",
+                "value": "",
+                "disabled": true
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/ad-pixels",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "ad-pixels"
+              ]
+            },
+            "description": "0239 (28 Kasım 2026). Kimlik `Authorization: Bearer pk_live_…` proje anahtarıdır; proje ve kiracı anahtardan çözülür. Oturum, API\nanahtarı ve OAuth kimliği 403 `project_key_required`. Yanıt yalnız açık, `browser_pixel: true` seçilmiş ve Pixel kimliği olan Meta\n(`pixel_id`) ve TikTok (`pixel_code`) hedeflerini taşır: Pixel kimliği, olay eşlemesi (Feralin olay adı → ağın web olay adı; TikTok'ta\nweb sözlüğündeki karşılık) ve tutarın piksele de gidip gitmeyeceği (`send_value`, yalnız gelir kuralı `measured`). Erişim anahtarı, ipucu,\ntest olay kodu ve hesap kimliği hiçbir zaman yoktur. Proje çocuklara yönelik uygulama kipindeyse (COPPA), arşivliyse ya da kiracı askıdaysa\nlisteler boştur. `@feralin/web/pixels` modülü bu ucu yalnız reklam izninden, `@feralin/web/tags` modülü ve feralin.com'dan sunulan kod\nanalitik izninden sonra çağırır; betik yine ancak reklam izniyle eklenir. Tarayıcıdan\nçağrılabilir (CORS `*`, yalnız bu yol; çerez yok); Web SDK origin izin listesi doluysa eşleşmeyen `Origin` reddedilir.\nÖnbellek: `Cache-Control: private, max-age=300` ve `ETag`; `If-None-Match` eşleşirse 304 (gövdesiz). Web SDK yapılandırmayı sekme\noturumunda 5 dakika saklar. Oran sınırı proje anahtarının bu yola özgü ayrı kovasıdır: bu yolun trafiği bayrak değerlendirmesini\nve öteki SDK uçlarını etkilemez (429 yalnız bu yolu durdurur; SDK eski önbellekle sürer)."
+          },
+          "response": []
+        },
+        {
+          "name": "Site pikselleri ve tanınan reklam ağları (scope projects:read)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/projects/:id/site-pixels",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "projects",
+                ":id",
+                "site-pixels"
+              ],
+              "variable": [
+                {
+                  "key": "id",
+                  "value": "{{project_id}}"
+                }
+              ]
+            },
+            "description": "0265 (3 Aralık 2026). Projenin piksel listesi ve Feralin'in tanıdığı ağlar. `support: load` ağın betiğini Web SDK ekleyebilir;\n`support: watch` ağın betiği eklenmez, yalnız sitede zaten kuruluysa çağrıları sayılır. Sayım: `GET /analytics/web/insights?report=pixel_events`."
+          },
+          "response": []
+        },
+        {
+          "name": "Piksel ekle: ağın kodu ya da ağ ve kimlik (scope projects:write; oturum ve step-up)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/projects/:id/site-pixels",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "projects",
+                ":id",
+                "site-pixels"
+              ],
+              "variable": [
+                {
+                  "key": "id",
+                  "value": "{{project_id}}"
+                }
+              ]
+            },
+            "description": "`code` verilirse kod çalıştırılmaz ve saklanmaz: içinden yalnız ağın adı ve herkese açık piksel kimliği alınır. Kodda birden çok ağ varsa\nhepsi eklenir; aynı ağ için birden çok kimlik varsa 422 `pixel_code_ambiguous` (`candidates`). Tanınan kimlik yoksa 422\n`pixel_code_unrecognized` (`unresolved`, `supported_systems`). Kod yerine `system` ve `pixel_id` verilebilir (biçim uymazsa 422 `pixel_id_invalid`).\n`load: true` betiği Web SDK'nın kendi sabit yükleyicisiyle siteye ekletir ve sayfa görüntüleme, kayıt ve satın almayı (tutarıyla) ağa iletir;\nziyaretçinin analitik ve reklam izni gerekir, sitede aynı ağ zaten kuruluysa ikinci kez eklenmez. `support: watch` ağda `load` yok sayılır.\nAynı piksel ikinci kez verilirse yeni satır açılmaz. Projede en çok 20 piksel (409 `site_pixel_limit`). COPPA kipinde `load: true` 409\n`ad_conversion_coppa_mode`. API anahtarı yazamaz (403 `session_required`).\n`load: true` ile verilen kodda birden çok ağ varsa 422 `site_pixel_load_multiple`. Sayfada tek hesapla çalışan ağda (pinterest, microsoft_uet,\nreddit, taboola, spotify, openai, axon) yüklenen ikinci piksel 409 `site_pixel_system_conflict`.\n\nMCP (OAuth) kimliği (`add_site_pixel`): `load: true` kodla verilemez (422 `site_pixel_load_needs_id`); aynı ağda yüklenen piksel varsa\nbütün ağlarda 409 `site_pixel_system_conflict`. `load: true` `X-Feralin-Browser-Pixel: approve` başlığı (yoksa 403 `ad_browser_pixel_ack_required`)\nve iki adımlı doğrulamalı hesapta son 5 dakikada panel doğrulaması (403 `member_step_up_required`) ister; saatlik reklam ağı sınırına girer.\nSohbet işleminde onay, kullanıcının işlem kartındaki onayıdır.",
+            "body": {
+              "mode": "raw",
+              "raw": "{}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Pikseli aç, kapat ya da betiğini yüklet (scope projects:write; oturum ve step-up)",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/projects/:id/site-pixels/:pid",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "projects",
+                ":id",
+                "site-pixels",
+                ":pid"
+              ],
+              "variable": [
+                {
+                  "key": "id",
+                  "value": "{{project_id}}"
+                },
+                {
+                  "key": "pid",
+                  "value": ""
+                }
+              ]
+            },
+            "description": "`support: watch` ağda `load: true` 422 `site_pixel_load_unavailable`. Kural değişiklikten sonraki duruma bakar: kapalı ama yüklenen pikseli\naçmak da COPPA (409 `ad_conversion_coppa_mode`) ve çakışma (409 `site_pixel_system_conflict`) kuralına tabidir. MCP (OAuth) kimliğinde açma ve `load: true` eklemedeki onay\nkuralına tabidir; kapatma serbesttir. Yüklü sayfadaki betik kaldırılamaz, sonraki sayfa yüklemesinde eklenmez (SDK önbelleği 5 dakika).",
+            "body": {
+              "mode": "raw",
+              "raw": "{}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Pikseli sil (scope projects:write; yalnız oturum ve step-up)",
+          "request": {
+            "method": "DELETE",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/projects/:id/site-pixels/:pid",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "projects",
+                ":id",
+                "site-pixels",
+                ":pid"
+              ],
+              "variable": [
+                {
+                  "key": "id",
+                  "value": "{{project_id}}"
+                },
+                {
+                  "key": "pid",
+                  "value": ""
+                }
+              ]
+            },
+            "description": "Pikseli sil (scope projects:write; yalnız oturum ve step-up)"
+          },
+          "response": []
+        },
+        {
           "name": "Reklam ağı dönüşüm hedefleri (Meta, Google Ads, TikTok, Snap, Pinterest; scope projects:read)",
           "request": {
             "method": "GET",
@@ -15319,6 +17082,13 @@
                 ":id",
                 "ad-conversions"
               ],
+              "query": [
+                {
+                  "key": "recent_deliveries",
+                  "value": "0",
+                  "disabled": true
+                }
+              ],
               "variable": [
                 {
                   "key": "id",
@@ -15326,7 +17096,7 @@
                 }
               ]
             },
-            "description": "A17. Proje başına ağ başına tek hedef: `meta_capi` (Meta Conversions API), `google_ads_conversions` (Google Data Manager API ile Google Ads\ndönüşüm eylemi), `tiktok_events` (TikTok Events API 2.0), `snap_capi` (Snap Conversions API v3, yalnız web) ve `pinterest_capi`\n(Pinterest Conversions API v5, web ve Android/iOS uygulama olayı). Kimlik bilgisi hiçbir yanıtta dönmez; yalnız `credential.configured` ve son\ndört karakter (`credential.hint`). `networks` her ağın ayar alanlarını, kabul ettiği olay adlarını, platform kapsamını ve istek sınırını\nsöyler. `secret_key_configured: false` ise hedef kurulamaz (503 `secret_key_not_configured`)."
+            "description": "A17. Proje başına ağ başına tek hedef: `meta_capi` (Meta Conversions API), `google_ads_conversions` (Google Data Manager API ile Google Ads\ndönüşüm eylemi), `tiktok_events` (TikTok Events API 2.0; web ve Android/iOS uygulama olayı), `snap_capi` (Snap Conversions API v3; web\nve Android/iOS uygulama olayı) ve `pinterest_capi` (Pinterest Conversions API v5, web ve Android/iOS uygulama olayı). Kimlik bilgisi\nhiçbir yanıtta dönmez; yalnız `credential.configured` ve son dört karakter (`credential.hint`). `networks` her ağın ayar alanlarını,\nkabul ettiği olay adlarını, platform kapsamını, uygulama olayının koşullarını (`app_delivery`) ve istek sınırını söyler.\n`secret_key_configured: false` ise hedef kurulamaz (503 `secret_key_not_configured`).\n\nUygulama olayı (28 Kasım 2026): yalnız Android ve iOS kurulumundan gider. İşletim sistemi, olayın `platform` değeri onu söylüyorsa\n(`android`, `ios`, `flutter_android`, `flutter_ios`) platformdan; çapraz platform SDK'larda (`react_native`, `cordova`, `capacitor`, `unity`, `unreal`,\n`godot`) olayın kendi `os_name` özelliğinden, yoksa kurulumun ilk açılış olayında (`app_first_open`) bildirdiği `os_name` değerinden\nokunur. Bildirilmediyse olay atlanır (`last_skip_reason: missing_os`); masaüstü, konsol ve web oyunu kurulumunun olayı gönderilmez\n(`os_not_mobile`). TikTok ve Snap ayrıca projenin kayıtlı uygulama kimliğini ister (Android paket adı, iOS App Store kimliği; mobil\nuygulama kaydı ya da mağaza bağlantılı veri kaynağı): yoksa `missing_app_id`, birden çok uygulama varsa ve olay hangisinden\ngeldiğini söylemiyorsa `ambiguous_app_id`. TikTok uygulama olayını yalnız kendi izin listesine aldığı reklam hesaplarından kabul\neder (`app_delivery.access: allowlist_only`): hesap izinli değilse TikTok reddeder ve teslim `last_error: tiktok_no_permission`\nile yeniden denenir. Gerçek reklam hesabıyla uçtan uca denenmedi.\n\nMCP (OAuth) kimliği (28 Kasım 2026, ADR-0002 §9 \"Reklam ağı dönüşüm hedefi\"): `list_ad_conversions` aracının delege okumasıdır (OAuth\nkapsamı `workspace:read`); bu kimliğe `credential.hint` her zaman `null` döner (son dört karakter sırdan türer, modele gitmez).\n\n`recent_deliveries` (0-5, varsayılan 0; 28 Kasım 2026): her hedefe son N teslimin kısa özeti eklenir (`recent_deliveries[]`: `at`,\n`status`, `network_event`, `attempt`, `error_code`, `http_status`; en yeni önce). Olay kimliği, gövde, özne anahtarı ve kişi verisi\nyoktur: MCP teslim günlüğü ucunu (olay kimliği taşır) kullanamaz, son durumu buradan okur. 5'ten büyük değer 400 `validation_failed`.\n\nE-posta/telefon eşleşmesi (0239): kullanıcı kimliği e-posta ya da telefon biçiminde değilse de, SDK'nın `identify` ile verilen\ne-posta/telefondan CİHAZDA ürettiği SHA-256 özeti (`fr_user_data`, yalnız reklam izniyle) teslim gövdesine ağın biçiminde girer\n(`em`, Google'da gmail biçimi; telefon Meta/Snap/Pinterest'te `+`suz, TikTok/Google'da E.164). Düz değer Feralin'e gelmez; özet olay\ndeposuna yazılmaz, en çok üç gün yaşayan `ad_conversion_user_hints` tablosundan şifreli teslim gövdesine geçer."
           },
           "response": []
         },
@@ -15357,7 +17127,7 @@
                 }
               ]
             },
-            "description": "Müşteri kendi kimliğini girer: Meta `settings.pixel_id` + `credentials.access_token`; TikTok `settings.pixel_code` + `credentials.access_token`;\nGoogle `settings.customer_id` (isteğe bağlı `login_customer_id`) + `credentials.service_account_json` (hizmet hesabı e-postası Google Ads\nhesabına eklenmelidir); Snap `settings.pixel_id` + `credentials.access_token` (Ads Manager uzun ömürlü Conversions API anahtarı); Pinterest\n`settings.ad_account_id` (en çok 18 rakam) + `credentials.access_token` (Ads Manager Conversions API anahtarı). `event_mapping`: Feralin olay\nadı → Meta/TikTok/Snap/Pinterest standart olay adı ya da Google dönüşüm eylemi kimliği (en çok 20). Snap `PURCHASE` değer ister: değer yoksa\nolay atlanır (`missing_value`).\n`value_policy`: `verified_only` (varsayılan; yalnız defterde REAL_VERIFIED satış tutarı), `measured`, `none`. Hedef kapalı doğar. Yalnız\nkullanıcı oturumu (API anahtarı 403 `session_required`); MFA açıksa son 5 dakikada step-up (403 `member_step_up_required`). 409\n`ad_conversion_destination_exists`, 422 `ad_conversion_invalid` ya da `ad_conversion_credentials_invalid`, 503 `secret_key_not_configured`.",
+            "description": "Müşteri kendi kimliğini girer: Meta `settings.pixel_id` + `credentials.access_token`; TikTok `credentials.access_token` ve en az bir\nolay kaynağı: web için `settings.pixel_code`, uygulama için `settings.tiktok_app_id_android` ve/ya da `settings.tiktok_app_id_ios`\n(TikTok Events Manager'ın uygulama için verdiği sayısal TikTok App ID; mağaza kimliği değildir, iOS ve Android ayrıdır);\nGoogle `settings.customer_id` (isteğe bağlı `login_customer_id`) + `credentials.service_account_json` (hizmet hesabı e-postası Google Ads\nhesabına eklenmelidir); Snap `credentials.access_token` (Ads Manager uzun ömürlü Conversions API anahtarı) ve en az bir olay kaynağı:\nweb için `settings.pixel_id`, uygulama için `settings.snap_app_id`; Pinterest `settings.ad_account_id` (en çok 18 rakam) +\n`credentials.access_token` (Ads Manager Conversions API anahtarı). TikTok ve Snap'te Pixel tek başına zorunlu değildir: yalnız\nuygulama ölçen proje Pixel'siz kurulur; hiç kaynak verilmezse 422 `ad_conversion_invalid` (`settings.pixel_code` / `settings.pixel_id`).\n`event_mapping`: Feralin olay adı → Meta/TikTok/Snap/Pinterest standart olay adı ya da Google dönüşüm eylemi kimliği (en çok 20).\nTikTok web ve uygulama için ayrı ad sözlüğü tutar (`networks[].network_events` ve `app_delivery.network_events`): iki listede de\nbulunan ad iki kaynağa aynen gider; `CompleteRegistration` ↔ `Registration` ve `Lead` ↔ `GenerateLead` öteki kaynağa çevrilerek\ngider; karşılığı olmayan ad o kaynağa gönderilmez (`event_not_for_source`). Belgeden kalkmış eski TikTok adları\n(`legacy_network_events`) kayıtlı eşlemeler için kabul edilir. Snap `PURCHASE` değer ister: değer yoksa olay atlanır (`missing_value`).\n`value_policy`: `verified_only` (varsayılan; yalnız defterde REAL_VERIFIED satış tutarı), `measured`, `none`. Hedef kapalı doğar. Yalnız\nkullanıcı oturumu (API anahtarı 403 `session_required`); MFA açıksa son 5 dakikada step-up (403 `member_step_up_required`). 409\n`ad_conversion_destination_exists`, 422 `ad_conversion_invalid` ya da `ad_conversion_credentials_invalid`, 503 `secret_key_not_configured`.\n422 `ad_conversion_invalid` gövdesinde `errors[]` her hata için `field` (alan yolu, ör. `settings.pixel_id`), `code` (kural kodu) ve\n`message` taşır; bilinmeyen anahtar hatası anahtar başına ayrı satırdır.\n\nMCP (OAuth) kimliği (28 Kasım 2026, ADR-0002 §9 \"Reklam ağı dönüşüm hedefi\"; `connect_ad_pixel`, OAuth kapsamı `projects:write`):\n`X-Feralin-Secret-Transfer: direct` açık onay başlığı zorunludur (yoksa 403 `ad_secret_transfer_ack_required`); hesapta iki adımlı\ndoğrulama açıksa kullanıcı son 5 dakikada bu çalışma alanındaki bir panel oturumunda kodunu girmiş olmalıdır (403\n`member_step_up_required`, `step_up_url`); kiracıda OAuth ile saatte en çok 20 reklam ağı işlemi (hedef kurma, deneme, reklam hesabı\nbağlama ve eşitleme ortak sayaç; 429 `ad_network_write_limit`). Yanıtta `credential.hint` `null`dır. Denetim kaydı OAuth aktörü,\nbağlantı ve istemci kimliğiyle yazılır; çalışma alanı yöneticilerine güvenlik bildirimi gider.",
             "body": {
               "mode": "raw",
               "raw": "{\n  \"network\": \"meta_capi\",\n  \"settings\": {\n    \"pixel_id\": \"123456789012345\"\n  },\n  \"credentials\": {\n    \"access_token\": \"<META_ACCESS_TOKEN>\"\n  }\n}",
@@ -15402,7 +17172,7 @@
                 }
               ]
             },
-            "description": "Verilen alanlar değişir; `credentials` verilirse kimlik yenilenir. `enabled: true` kimlik ve en az bir eşleme ister (409 `ad_conversion_not_ready`);\naçılınca olay deposu imleci o ana konur, geçmiş olay gönderilmez. Kapatınca bekleyen teslimler `cancelled` (`destination_disabled`) olur.\nYalnız `consent.advertising === true` olaylar gider; silme ya da reklam izni geri çekme bekleyen teslimleri iptal eder. Denetim kaydı\nalan adlarını ve açık/kapalı durumunu yazar, değerleri yazmaz. Arşivli varlıkta açma 409 `asset_archived`.",
+            "description": "Verilen alanlar değişir; `credentials` verilirse kimlik yenilenir. `enabled: true` kimlik ve en az bir eşleme ister (409 `ad_conversion_not_ready`);\naçılınca olay deposu imleci o ana konur, geçmiş olay gönderilmez. Kapatınca bekleyen teslimler `cancelled` (`destination_disabled`) olur.\nYalnız `consent.advertising === true` olaylar gider; silme ya da reklam izni geri çekme bekleyen teslimleri iptal eder. Denetim kaydı\nalan adlarını ve açık/kapalı durumunu yazar, değerleri yazmaz. Arşivli varlıkta açma 409 `asset_archived`. Proje çocuklara yönelik uygulama\nkipindeyse (COPPA, gizlilik ayarı `coppa_mode`) açma 409 `ad_conversion_coppa_mode`; kip açıkken açık kalmış hedef hiçbir olay göndermez,\nbekleyen teslimleri `cancelled` (`coppa_mode`) olur ve `last_skip_reason` `coppa_mode` gösterir.\n\n`browser_pixel` (0239, varsayılan kapalı): yalnız Meta ve Pixel kodu girilmiş TikTok hedefinde açılır; başka ağda ya da Pixel kodu\nkaldırılırken açık kalırsa 422 `ad_conversion_browser_pixel_unavailable`. Açık ve tarayıcı pikseli seçilmiş hedefin Pixel kimliği ve\nolay eşlemesi herkese açık `GET /v1/ad-pixels` yapılandırmasına girer (erişim anahtarı hiçbir zaman girmez).\n\nMCP (OAuth) kimliği (`update_ad_conversion`): yalnız `enabled`, `event_mapping`, `value_policy` ve `browser_pixel` yazar (tarayıcı\npikseli kayıtlı Pixel kimliğini yükler, kimliği değiştirmez). `browser_pixel: true` (açma) ajan kimliğinde\n`X-Feralin-Browser-Pixel: approve` başlığı (yoksa 403 `ad_browser_pixel_ack_required`) ve iki adımlı doğrulamalı hesapta son 5 dakikada\npanel doğrulaması (403 `member_step_up_required`) ister; sohbet işlemi 403 `ad_browser_pixel_requires_panel`. Kapatma serbesttir.\nAynı kural oluşturmada `browser_pixel: true` için de geçerlidir. `settings` (Pixel ya da hesap\nkimliği) ve `credentials` değişikliği 403 `ad_conversion_identity_change_requires_panel` (`denied_fields`, `allowed_fields`): çalışan\nhedefin kimliğini değiştirmek dönüşüm verisini başka bir reklam hesabına çevirir; kimlik değişikliği panelde yapılır.",
             "body": {
               "mode": "raw",
               "raw": "{}",
@@ -15442,7 +17212,7 @@
                 }
               ]
             },
-            "description": "Hedef, şifreli kimlik ve teslim günlüğü silinir. Ağa gitmiş olay geri alınamaz."
+            "description": "Hedef, şifreli kimlik ve teslim günlüğü silinir. Ağa gitmiş olay geri alınamaz. Yalnız kullanıcı oturumu: MCP (OAuth) kimliğine\nkapalıdır (delege listesinde yoktur, 401)."
           },
           "response": []
         },
@@ -15479,7 +17249,7 @@
                 }
               ]
             },
-            "description": "Hedef kapalıyken de çalışır. Meta ve TikTok'ta test olay kodu zorunludur (gövdede `test_event_code` ya da hedef ayarında; yoksa 422\n`ad_conversion_test_code_required`): olay ağın test görünümüne düşer. Google'da `validateOnly` ile istek doğrulanır, dönüşüm yazılmaz.\nSnap'te `…/events/validate` ucuna gider (olay kaydedilmez; yanıt `status` `VALID` değilse `ok: false`, `error: snap_validation_failed`);\nPinterest'te `?test=true` (olay kaydedilmez). Snap ve Pinterest test olay kodu istemez (`mode: validate_only`).\nDeneme olayı gerçek kişi verisi taşımaz. Hedef başına dakikada 10 deneme (429 `ad_conversion_test_rate_limited`). Üye step-up ister\n(MFA açıksa 403 `member_step_up_required`). Teslim günlüğünde yeni `last_error` kodu: `batch_rejected`.",
+            "description": "Hedef kapalıyken de çalışır. Meta ve TikTok'ta test olay kodu zorunludur (gövdede `test_event_code` ya da hedef ayarında; yoksa 422\n`ad_conversion_test_code_required`): olay ağın test görünümüne düşer. Google'da `validateOnly` ile istek doğrulanır, dönüşüm yazılmaz.\nSnap'te `…/events/validate` ucuna gider (olay kaydedilmez; yanıt `status` `VALID` değilse `ok: false`, `error: snap_validation_failed`);\nPinterest'te `?test=true` (olay kaydedilmez). Snap ve Pinterest test olay kodu istemez (`mode: validate_only`).\nDeneme olayı gerçek kişi verisi taşımaz. Hedef başına dakikada 10 deneme (429 `ad_conversion_test_rate_limited`). Üye step-up ister\n(MFA açıksa 403 `member_step_up_required`). Teslim günlüğünde yeni `last_error` kodu: `batch_rejected`.\nTikTok ve Snap'te deneme hedefte tanımlı kaynağa gider: Pixel varsa web olayı; Pixel yoksa uygulama olayı (önce Android, sonra iOS\nkaynağı). Uygulama denemesi projenin kayıtlı uygulama kimliğini ister; yoksa 409 `ad_conversion_not_ready` (`missing: app_identity`).\nTikTok test kodu kaynağa özgüdür (Pixel'in ve uygulamanın Test Events kodları ayrıdır).\n\nMCP (OAuth) kimliği (`test_ad_conversion`): deneme açıktır; oluşturmayla ortak saatlik sınır uygulanır (429 `ad_network_write_limit`).",
             "body": {
               "mode": "raw",
               "raw": "{}",
@@ -15537,7 +17307,7 @@
                 }
               ]
             },
-            "description": "En yeni önce, imleçli. Satır durum, deneme sayısı, ağın HTTP kodu ve sabit hata kodunu taşır; gövde ve kişisel veri yoktur. Durumlar:\n`pending`, `succeeded`, `failed` (geri çekilerek yeniden denenecek), `dead` (kalıcı hata, DLQ), `cancelled` (`consent_withdrawn`, `erasure`,\n`destination_disabled`)."
+            "description": "En yeni önce, imleçli. Satır durum, deneme sayısı, ağın HTTP kodu ve sabit hata kodunu taşır; gövde ve kişisel veri yoktur. Durumlar:\n`pending`, `succeeded`, `failed` (geri çekilerek yeniden denenecek), `dead` (kalıcı hata, DLQ), `cancelled` (`consent_withdrawn`, `erasure`,\n`destination_disabled`, `coppa_mode`)."
           },
           "response": []
         },
@@ -16634,6 +18404,45 @@
           "response": []
         },
         {
+          "name": "Trafik kalitesi: kampanya, kaynak ve ağ kırılımında karantina, veri merkezi IP, uygulama dolandırıcılık sinyali ve link bot tıklaması (scope protect:read)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/projects/:id/protect/traffic-quality",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "projects",
+                ":id",
+                "protect",
+                "traffic-quality"
+              ],
+              "query": [
+                {
+                  "key": "from",
+                  "value": "",
+                  "disabled": true
+                },
+                {
+                  "key": "to",
+                  "value": "",
+                  "disabled": true
+                }
+              ],
+              "variable": [
+                {
+                  "key": "id",
+                  "value": "{{project_id}}"
+                }
+              ]
+            },
+            "description": "Kabul edilen Feralin oturumu (ClickHouse) ile Protect karantinasındaki oturum ve olay (`event_quarantine`, nedenleriyle: bot UA, headless, otomasyon istemcisi,\nanormal hız) `utm_campaign`, `utm_source` ve ağ tıklama kimliği türü kırılımında yan yanadır; şüpheli payı = karantina / (kabul + karantina), alt sınırdır\n(ESTIMATED). Kampanya satırında eşleşen reklam ağı kampanyası ve ağın tıklaması (`network_campaign`) vardır. Veri merkezi / Tor sayısı yalnız proje IP saklama\nayarı açıkken ve aralık tablosu yüklüyken kabul edilen web oturumlarında ölçülür; karantina kaydı IP taşımaz (`ip_classification`). IP adresi hiçbir alanda\ndönmez. Uygulama ilk açılışlarının atıf sinyalleri (CTIT, anonim IP, emülatör, root, imza) yalnız `attribution:read` ile (`app_permission`). Yerleşim\n(TikTok Pangle, Meta Audience Network) kırılımı ölçülmez (`placement`). k altı sayı null'dır. Aralık en çok 92 gün, varsayılan son 7 gün."
+          },
+          "response": []
+        },
+        {
           "name": "Açıklanabilir sahtecilik risk skoru (scope protect:read)",
           "request": {
             "method": "GET",
@@ -17221,6 +19030,41 @@
             "body": {
               "mode": "raw",
               "raw": "{\n  \"app\": \"marketing\",\n  \"device\": \"mobile\",\n  \"metrics\": []\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "auth": {
+              "type": "noauth"
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Anonim istemci hata bildirimi gönder (panel, yönetim, site)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/client-errors",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "client-errors"
+              ]
+            },
+            "description": "Tarayıcıdaki hata sınırının (`error.tsx`, `global-error.tsx`) ve yakalanmamış hata dinleyicilerinin gönderdiği herkese açık uç. Kimlik okumaz;\nçerez, adres, kullanıcı, oturum, yığın izi ve `User-Agent` saklanmaz (yalnız tarayıcı ailesi). Tek tek olay tutulmaz: gün, uygulama, rota kalıbı,\nhata adı ve süzülmüş ileti başına sayaç artar. Bütün alanlar sunucuda yeniden süzülür: rota kimliksiz kalıba (`:id`) indirgenir; iletide adres,\ne-posta, belirteç, kimlik, uzun sayı ve tırnak içi değer maskelenir, ileti 200 karaktere kırpılır. Gövde en çok 4 KiB'tır (aşan istek 413).\nAdres başına dakikada 10 bildirim (aşan 429); genel dakikalık tavan ya da günlük satır tavanı dolduğunda bildirim sessizce düşer (204).\nSaklama 30 gündür.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"app\": \"marketing\",\n  \"source\": \"boundary\",\n  \"route\": \"\",\n  \"name\": \"\",\n  \"message\": \"\"\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -18369,7 +20213,7 @@
                 }
               ]
             },
-            "description": "Apple: bundle id, ortam (sandbox ya da production; App Store Connect'te iki ayrı bildirim adresi vardır, her biri ayrı bağlantıdır), issuer id, key id ve uygulama içi satın\nalma anahtarı (.p8, P-256). Google: paket adı, Play Console API erişimi olan hizmet hesabı JSON'u ve Pub/Sub itme aboneliğinin kimlik doğrulama hizmet hesabı.\nKimlik AES-256-GCM ile `SAAS_API_SECRET_KEY` altında saklanır (anahtar yoksa 503 `secret_key_not_configured`), denetim kaydına yalnız sağlayıcı yazılır.\nGoogle bağlantısı hemen `monetization.subscriptions.list` ile sınanır (`verified` ya da `error`); Apple bağlantısı test bildirimi isteğiyle doğrulanır (`pending`).\nAynı projede aynı uygulama ve ortam ikinci kez açılamaz (409); kaynak (`source_id`) aynı projede ve uygun türde olmalı (422). Oluşturma, güncelleme ve kaldırma\nüye yeniden doğrulaması (step-up) ister.",
+            "description": "Apple: bundle id, ortam (sandbox ya da production; App Store Connect'te iki ayrı bildirim adresi vardır, her biri ayrı bağlantıdır), issuer id, key id ve uygulama içi satın\nalma anahtarı (.p8, P-256). Google: paket adı, Play Console API erişimi olan hizmet hesabı JSON'u ve Pub/Sub itme aboneliğinin kimlik doğrulama hizmet hesabı.\nKimlik AES-256-GCM ile `SAAS_API_SECRET_KEY` altında saklanır (anahtar yoksa 503 `secret_key_not_configured`), denetim kaydına yalnız sağlayıcı yazılır.\nGoogle bağlantısı hemen `monetization.subscriptions.list` ile sınanır (`verified` ya da `error`); Apple bağlantısı test bildirimi isteğiyle doğrulanır (`pending`).\nAynı projede aynı uygulama ve ortam ikinci kez açılamaz (409); kaynak (`source_id`) aynı projede ve uygun türde olmalı (422). Oluşturma, güncelleme ve kaldırma\nüye yeniden doğrulaması (step-up) ister.\nMCP (OAuth) kimliğiyle (25 Kasım 2026, ADR-0002 §9 \"Mağaza anahtarları\"): `X-Feralin-Secret-Transfer: direct` açık onay başlığı zorunludur (yoksa 403\n`store_secret_transfer_ack_required`); hesapta iki adımlı doğrulama açıksa kullanıcı son 5 dakikada bu çalışma alanındaki bir panel oturumunda kodunu girmiş\nolmalıdır (403 `member_step_up_required`, `step_up_url`); kiracıda saatte en çok 10 OAuth anahtar yazımı (429 `store_secret_transfer_limit`). Aynı kural PATCH\nile anahtar yenilemede ve Apple adres ayarında geçerlidir. OAuth kimliğiyle `PATCH` yalnız `source_id` yazar: anahtar, Issuer ID, Key ID, ortam ya da\nitme hizmet hesabı değişikliği 403 `store_secret_rotation_requires_link` (yenileme yükleme bağlantısıyla, kullanıcının panel oturumunda).",
             "body": {
               "mode": "raw",
               "raw": "{\n  \"provider\": \"apple\",\n  \"bundle_id\": \"\",\n  \"environment\": \"sandbox\",\n  \"issuer_id\": \"\",\n  \"key_id\": \"\",\n  \"private_key\": \"\"\n}",
@@ -18550,6 +20394,203 @@
               ]
             },
             "description": "Apple'da kayıtlı test belirteciyle \"Get Test Notification Status\" (`GET /inApps/v1/notifications/test/{testNotificationToken}`) sorulur, son `sendAttemptResult` yazılır."
+          },
+          "response": []
+        },
+        {
+          "name": "Mağaza anahtarı yükleme bağlantısı aç (scope projects:write)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/projects/:id/store-connections/links",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "projects",
+                ":id",
+                "store-connections",
+                "links"
+              ],
+              "variable": [
+                {
+                  "key": "id",
+                  "value": "{{project_id}}"
+                }
+              ]
+            },
+            "description": "MCP `connect_store_notifications method=link` (ve panel) için tek kullanımlık, 15 dakikalık yükleme bağlantısı (ADR-0002 §9 \"Mağaza anahtarları\", göç 0226).\nGövde yalnız gizli olmayan, sayfada önceden doldurulacak alanları alır; anahtar kabul edilmez (kapalı şema, 400). `connection_id` verilirse var olan bağlantının\nanahtarı yenilenir (mağaza türü aynı olmalı). Yalnız insan kimliği: panel oturumu ya da kullanıcı adına OAuth (MCP); API anahtarı 403\n`store_connect_link_human_required`. Projede en çok 5 açık bağlantı, kiracıda saatte 30 (429 `store_connect_link_limit`). `SAAS_API_APP_URL` yoksa 503.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"provider\": \"apple\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Apple bildirim adresini App Store Connect API ile ayarla (scope projects:write)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/projects/:id/store-connections/:connectionId/apple-notification-url",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "projects",
+                ":id",
+                "store-connections",
+                ":connectionId",
+                "apple-notification-url"
+              ],
+              "variable": [
+                {
+                  "key": "id",
+                  "value": "{{project_id}}"
+                },
+                {
+                  "key": "connectionId",
+                  "value": ""
+                }
+              ]
+            },
+            "description": "App Store Connect API takım anahtarıyla (Admin ya da App Manager; uygulama içi satın alma anahtarı bu API'de geçmez) uygulama bundle id ile bulunur\n(`GET /v1/apps?filter[bundleId]=`) ve `PATCH /v1/apps/{id}` ile bağlantının ortamına göre `subscriptionStatusUrl` + `subscriptionStatusUrlVersion: V2` ya da\n`subscriptionStatusUrlForSandbox` + `subscriptionStatusUrlVersionForSandbox: V2` yazılır; ardından test bildirimi istenir. Anahtar yalnız bu istekte kullanılır,\nsaklanmaz, yanıtta ve denetimde görünmez. Hata nedeni makine kodudur (`reason`: `asc_http_401`, `asc_http_403`, `asc_app_not_found`, `asc_unreachable`).\nApple'da o ortam için başka bir adres kayıtlıysa `overwrite_existing_url: true` olmadan yazılmaz: 409 `apple_notification_url_exists` (`existing_host` yalnız host).\nMCP kimliğinde oluşturmadaki açık onay, doğrulama ve sınır kuralları geçerlidir.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"issuer_id\": \"\",\n  \"key_id\": \"\",\n  \"private_key\": \"\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Google RTDN için Pub/Sub kurulumu (scope projects:write)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/projects/:id/store-connections/:connectionId/google-pubsub",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "projects",
+                ":id",
+                "store-connections",
+                ":connectionId",
+                "google-pubsub"
+              ],
+              "variable": [
+                {
+                  "key": "id",
+                  "value": "{{project_id}}"
+                },
+                {
+                  "key": "connectionId",
+                  "value": ""
+                }
+              ]
+            },
+            "description": "Bağlantının saklı hizmet hesabıyla Cloud Pub/Sub'da konu (`PUT topics/{t}`), Google Play yayın izni (`getIamPolicy` + `setIamPolicy`, var olan satırlar ve `etag`\nkorunur; `google-play-developer-notifications@system.gserviceaccount.com` → `roles/pubsub.publisher`) ve bağlantının adresine OIDC kimlikli itme aboneliği\n(`PUT subscriptions/{s}`, hizmet hesabı = `push_service_account`, hedef kitle = bildirim adresi). Tekrar güvenlidir; var olan abonelik başka adrese itiyorsa\n422 `pubsub_subscription_conflict`. Hizmet hesabının projede `roles/pubsub.admin` ve itme hesabında `iam.serviceAccounts.actAs` izni olmalı. Konunun Play\nConsole'a girilmesi ve test mesajı yalnız konsoldadır (Android Publisher API'de RTDN konusu yoktur).",
+            "body": {
+              "mode": "raw",
+              "raw": "{}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Yükleme bağlantısı sayfası (yalnız panel oturumu, scope projects:write)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/store-connect/:linkId",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "store-connect",
+                ":linkId"
+              ],
+              "variable": [
+                {
+                  "key": "linkId",
+                  "value": ""
+                }
+              ]
+            },
+            "description": "Yalnız bağlantıyı oluşturan kullanıcının aynı çalışma alanındaki panel oturumu. Başka kullanıcı, başka kiracı ya da bilinmeyen kimlik 404 alır (varlık sızmaz);\nOAuth ve API anahtarı 403 `store_connect_session_required` (OAuth token'ı bu yolda kimlik değildir: 401)."
+          },
+          "response": []
+        },
+        {
+          "name": "Yükleme bağlantısıyla bağlan ya da anahtarı yenile (yalnız panel oturumu, step-up)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/store-connect/:linkId",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "store-connect",
+                ":linkId"
+              ],
+              "variable": [
+                {
+                  "key": "linkId",
+                  "value": ""
+                }
+              ]
+            },
+            "description": "Mağaza türü bağlantıdan gelir; önceden doldurulmuş değerlerin üzerine yazılabilir. Tek kullanımlıktır (danışma kilidi + koşullu güncelleme): kullanılmış 409\n`store_connect_link_used`, süresi dolmuş 410 `store_connect_link_expired`, eş zamanlı gönderim 409 `store_connect_link_busy`. İsteğe bağlı otomasyon:\n`apple_connect_key` (App Store Connect API takım anahtarı, saklanmaz) Apple bildirim adresini ayarlar ve test bildirimi ister; `google_pubsub` Pub/Sub kurar.\nOtomasyon hatası bağlantıyı geri almaz, `automation` alanında makine koduyla döner.",
+            "body": {
+              "mode": "raw",
+              "raw": "{}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
           },
           "response": []
         },
@@ -18880,6 +20921,154 @@
           "response": []
         },
         {
+          "name": "Ödeme doğrulaması; SDK satın alma beyanı ↔ iyzico/PayTR tahsilatı (scope revenue:read; MCP get_report payment_match)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/projects/:id/tr-commerce/payment-match",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "projects",
+                ":id",
+                "tr-commerce",
+                "payment-match"
+              ],
+              "query": [
+                {
+                  "key": "from",
+                  "value": "",
+                  "disabled": true
+                },
+                {
+                  "key": "to",
+                  "value": "",
+                  "disabled": true
+                }
+              ],
+              "variable": [
+                {
+                  "key": "id",
+                  "value": "{{project_id}}"
+                }
+              ]
+            },
+            "description": "SDK'nın bildirdiği satın alma (finans defterindeki istemci beyanı) ödeme sağlayıcısının kaydıyla işlem kimliği üzerinden eşlenir: eşleşen (aynı tutar),\ntutar farklı, SDK'da olup sağlayıcıda olmayan (doğrulanamadı) ve sağlayıcıda olup SDK'da olmayan (kurulum eksikliği işareti) sayıları, oranlar ve iadeler.\nKimlikler kiracı önekli SHA-256 özetidir; kart ve kişi verisi okunmaz. Aralık verilmezse son 30 gün, en çok 366 gün. Kaynak yoksa `no_source`/UNKNOWN."
+          },
+          "response": []
+        },
+        {
+          "name": "Kanal geliri (pazar yerleri); sipariş beyanı ve kesin hakediş ayrı (scope revenue:read; MCP get_report marketplace_revenue)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/projects/:id/tr-commerce/marketplace-revenue",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "projects",
+                ":id",
+                "tr-commerce",
+                "marketplace-revenue"
+              ],
+              "query": [
+                {
+                  "key": "from",
+                  "value": "",
+                  "disabled": true
+                },
+                {
+                  "key": "to",
+                  "value": "",
+                  "disabled": true
+                }
+              ],
+              "variable": [
+                {
+                  "key": "id",
+                  "value": "{{project_id}}"
+                }
+              ]
+            },
+            "description": "Trendyol, Hepsiburada, n11, Çiçeksepeti ve ikas siparişleri: sağlayıcı ve para birimi başına sipariş, ürün adedi, brüt ve net tutar (iptal, iade ve geri\nödenen hariç), durum kırılımı. Sipariş tutarı pazar yerinin beyanıdır (ESTIMATED); Trendyol ve Hepsiburada'nın ödenmiş hakediş kaydı ayrı (`settlements`,\nAGGREGATE). Pazar yeri siparişi reklam tıklamasına bağlanamaz (`attribution: UNKNOWN`), ROAS'a ve Feralin olay metriklerine eklenmez (`included_in_roas: false`)."
+          },
+          "response": []
+        },
+        {
+          "name": "Google Play iade/iptal listesi özeti (Voided Purchases API; scope revenue:read; MCP get_report play_voided)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/projects/:id/play-voided",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "projects",
+                ":id",
+                "play-voided"
+              ],
+              "query": [
+                {
+                  "key": "from",
+                  "value": "",
+                  "disabled": true
+                },
+                {
+                  "key": "to",
+                  "value": "",
+                  "disabled": true
+                }
+              ],
+              "variable": [
+                {
+                  "key": "id",
+                  "value": "{{project_id}}"
+                }
+              ]
+            },
+            "description": "Müşterinin mevcut Play hizmet hesabı bağlantısıyla (`store-connections`, Google) okunan `purchases.voidedpurchases.list` satırları: defter sonucu (booked,\nalready_booked, no_match, needs_review), ters ibraz ve kısmi adet iadesi sayıları, abonelik/makbuz eşleşmesi, Google nedeni ve para birimi başına deftere\nyazılan iade/ters ibraz tutarı (satır sayısı k altındaysa null). Gelir özetindeki iade toplamı bu kayıtları zaten içerir: blok ayrıca toplanmaz.\nHizmet hesabında \"Finansal verileri görüntüle\" izni yoksa `status: permission_missing`. Satın alma belirteci ve sipariş kimliği dönmez.\nVarsayılan aralık son 30 gün, en çok 400 gün."
+          },
+          "response": []
+        },
+        {
+          "name": "Google Play iade listesini şimdi eşitler ve deftere işler (scope projects:write)",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/projects/:id/play-voided/:connectionId/sync",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "projects",
+                ":id",
+                "play-voided",
+                ":connectionId",
+                "sync"
+              ],
+              "variable": [
+                {
+                  "key": "id",
+                  "value": "{{project_id}}"
+                },
+                {
+                  "key": "connectionId",
+                  "value": ""
+                }
+              ]
+            },
+            "description": "Son 30 gün (Google sınırı) ya da son kapsanan andan bir gün geriden bugüne okunur. Her satır projenin gelir defterindeki özgün satışla (sipariş kimliği, yoksa\nbelirteç özeti) eşlenir ve REAL_VERIFIED iade (`refund`) ya da ters ibraz (`chargeback`, voidedReason 7) olarak yazılır; aynı işlemin RTDN iadesi varsa ikinci\nkez yazılmaz. Kısmi adet iadesi tutarı özgün tutar × iade adedi / özgün adettir; hesaplanamazsa `needs_review`. Google 401/403: 422\n`play_voided_permission_missing`; 429: 429 `play_voided_rate_limited`. Denetim: `store.voided.sync`."
+          },
+          "response": []
+        },
+        {
           "name": "Reklam gösterimi geliri; ağ ve biçim hücrelerinde gösterim, gelir, eCPM (scope revenue:read)",
           "request": {
             "method": "GET",
@@ -18913,7 +21102,7 @@
                 }
               ]
             },
-            "description": "`fr_ad_revenue` olayları `ad_revenue_journal` defterine alınır (idempotent: aynı olay ve aynı gösterim kimliği ikinci kez yazılmaz) ve okunur. Bu AYRI bir gelir sınıfıdır:\nsatın alma geliri (`/finance/summary`) ve reklam harcaması (`/ad-spend/*`) ile toplanmaz, harcama getirisi oranı hesaplanmaz. Tutar para biriminin milyonda biridir (`revenue_micros`); para birimleri çevrilmez.\nSatırlar SDK beyanıdır: `provenance_class` ESTIMATED (satır yoksa UNKNOWN); reklam ağı raporuyla mutabakat BLOCKED_EXTERNAL (`network_reconciliation`).\nGösterimi `k_threshold` altında olan hücre gizlenir; gizli hücre varken para birimi toplamı ve günlük seri yayımlanmaz. Defter ve olay deposu bağlı değilse `store_not_configured`."
+            "description": "`fr_ad_revenue` olayları `ad_revenue_journal` defterine alınır (idempotent: aynı olay ve aynı gösterim kimliği ikinci kez yazılmaz) ve okunur. Bu AYRI bir gelir sınıfıdır:\nsatın alma geliri (`/finance/summary`) ve reklam harcaması (`/ad-spend/*`) ile toplanmaz, harcama getirisi oranı hesaplanmaz. Tutar para biriminin milyonda biridir (`revenue_micros`); para birimleri çevrilmez.\nSatırlar SDK beyanıdır: `provenance_class` ESTIMATED (satır yoksa UNKNOWN). Reklam ağı mutabakatı (`reconciliation`): bağlı AppLovin MAX ya da Unity LevelPlay\nkaynağı (`/ad-revenue/sources`) varsa ağın tahmini gelir raporu SDK beyanıyla aynı UTC günlerinde yan yana konur; toplanmaz, fark = SDK − ağ, oran = SDK / ağ,\nsınıf ESTIMATED. Kaynak yoksa `network_reconciliation` BLOCKED_EXTERNAL. Ağ verisi gecikmeli kesinleşir: son 7 gün her eşitlemede yeniden çekilir.\nGösterimi `k_threshold` altında olan hücre gizlenir; gizli hücre varken para birimi toplamı ve günlük seri yayımlanmaz. Defter ve olay deposu bağlı değilse `store_not_configured`."
           },
           "response": []
         },
@@ -19147,6 +21336,40 @@
               ]
             },
             "description": "Açılış modele yalnız aggregate araç çıktısı ve PII redaksiyonlu metin gönderilmesine izin verir; bütçeyi Super Admin verir. MFA'lı hesapta step-up ister. `member_audit_log` `ai.settings.updated`.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"enabled\": false\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Bilgi açığı paylaşımını aç/kapa (vazgeçme; yalnız owner/admin oturumu)",
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/ai/settings/knowledge-sharing",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "ai",
+                "settings",
+                "knowledge-sharing"
+              ]
+            },
+            "description": "Varsayılan açık. Açıkken asistanın cevaplayamadığı ürün soruları (kişi ve müşteri verisi maskelenmiş) ve kullanıcının açıkça paylaştığı düzeltme notları platformun bilgi kuyruğuna gider; öğrenme işi maskeli soruyu ve herkese açık belge pasajlarını Feralin'in sistem anahtarıyla model sağlayıcısına gönderir. Kapalıyken bu organizasyondan hiçbir soru ya da not kuyruğa yazılmaz (var olan kayıtlar kalır). MFA'lı hesapta step-up ister. `member_audit_log` `ai.settings.knowledge_sharing_updated`.",
             "body": {
               "mode": "raw",
               "raw": "{\n  \"enabled\": false\n}",
@@ -19672,6 +21895,103 @@
               ]
             },
             "description": "Oyu geri al"
+          },
+          "response": []
+        },
+        {
+          "name": "Asistanın öneri kartları (\"Sizin için öneriler\")",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/ai/chat/insights",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "ai",
+                "chat",
+                "insights"
+              ],
+              "query": [
+                {
+                  "key": "project_id",
+                  "value": "",
+                  "disabled": true
+                }
+              ]
+            },
+            "description": "Deterministik dedektörler (model çağrısı yok, kredi düşmez): yanlış kaynak anahtarı, dönüşüm hedefi olmayan reklam trafiği, başarısız ya da kapalı dönüşüm hedefi, Meta referrer anahtarı eksik/çözülemiyor, Play gclid var Google hedefi yok, App Store pt/ct ya da UTM eksik linkler, eski SDK, reklam hesabı eşitleme hatası. Kanıtı olmayan kart yoktur. Panel oturumu ya da `ai:chat` onaylı mobil token; proje erişimi ve kart başına rol scope'u uygulanır (reklam hesabı kartı `revenue:read`). Kullanıcının gizlediği/çözüldü işaretlediği kart dönmez. Sonuç kiracı + proje kümesi başına önbellekli (AI_INSIGHTS_CACHE_SECONDS)."
+          },
+          "response": []
+        },
+        {
+          "name": "Öneri kartını gizle ya da çözüldü işaretle",
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/ai/chat/insights/:insightId/state",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "ai",
+                "chat",
+                "insights",
+                ":insightId",
+                "state"
+              ],
+              "variable": [
+                {
+                  "key": "insightId",
+                  "value": ""
+                }
+              ]
+            },
+            "description": "Kullanıcı başına, kalıcı. `dismissed`: kart kimliğiyle gizli kalır. `resolved`: aynı kanıt parmak izi ve işaretten sonra yeni kanıt yoksa gizli; sorun yeni kanıtla sürerse yeniden görünür. Kart bu kullanıcıya bugün görünmüyorsa 404.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"state\": \"dismissed\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Öneri kartı işaretini kaldır",
+          "request": {
+            "method": "DELETE",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/ai/chat/insights/:insightId/state",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "ai",
+                "chat",
+                "insights",
+                ":insightId",
+                "state"
+              ],
+              "variable": [
+                {
+                  "key": "insightId",
+                  "value": ""
+                }
+              ]
+            },
+            "description": "Öneri kartı işaretini kaldır"
           },
           "response": []
         },
@@ -23185,7 +25505,7 @@
                 }
               ]
             },
-            "description": "`s3`: S3 uyumlu depo, yol biçimli adres ve AWS Signature Version 4 (AWS S3 ve aynı imzayı kabul eden depolar). `azure_blob`:\nyazma izinli kapsayıcı SAS adresi. Kimlik bilgisi şifreli saklanır. Uç yalnız https olabilir; özel, iç ağ ve metadata adresleri\nreddedilir (422). Proje başına en çok 5 hedef. SFTP desteklenmez.",
+            "description": "`s3`: S3 uyumlu depo, yol biçimli adres ve AWS Signature Version 4 (AWS S3 ve aynı imzayı kabul eden depolar). `azure_blob`:\nyazma izinli kapsayıcı SAS adresi. Kimlik bilgisi şifreli saklanır. Uç yalnız https olabilir; özel, iç ağ ve metadata adresleri\nreddedilir (422). `gcs`: Google Cloud Storage kovası, XML API ve HMAC anahtarıyla (uç sabittir). Proje başına en çok 5 hedef. SFTP desteklenmez.",
             "body": {
               "mode": "raw",
               "raw": "{\n  \"kind\": \"s3\",\n  \"name\": \"\",\n  \"endpoint\": \"\",\n  \"region\": \"\",\n  \"bucket\": \"\",\n  \"access_key_id\": \"\",\n  \"secret_access_key\": \"\"\n}",
@@ -23226,6 +25546,152 @@
               ]
             },
             "description": "Depolama hedefini siler (scope projects:write)"
+          },
+          "response": []
+        },
+        {
+          "name": "Zamanlanmış ham veri yüklemeleri ve son çalışmalar (scope projects:read)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/projects/:id/export-targets/schedules",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "projects",
+                ":id",
+                "export-targets",
+                "schedules"
+              ],
+              "variable": [
+                {
+                  "key": "id",
+                  "value": "{{project_id}}"
+                }
+              ]
+            },
+            "description": "Zamanlanmış ham veri yüklemeleri ve son çalışmalar (scope projects:read)"
+          },
+          "response": []
+        },
+        {
+          "name": "Zamanlanmış yükleme ekler (scope projects:write)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/projects/:id/export-targets/schedules",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "projects",
+                ":id",
+                "export-targets",
+                "schedules"
+              ],
+              "variable": [
+                {
+                  "key": "id",
+                  "value": "{{project_id}}"
+                }
+              ]
+            },
+            "description": "Her gün `hour_utc` saatinde bir önceki tamamlanmış UTC gününü depolama hedefine yükler. Ham dışa aktarma ayarı açık olmalıdır (403) ve\nalan izin listesi her çalışmada yeniden denetlenir. Satır sınırını aşan gün zaman parçalarına bölünür (en dar 15 dakika); dosya içeriği\nsaklanmaz. Başarısız gün saatte bir, en çok 5 kez denenir. Proje başına en çok 5 yükleme. Denetim günlüğüne yazılır.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"target_id\": \"\",\n  \"dataset\": \"raw_events\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Zamanlanmış yüklemeyi duraklatır ya da sürdürür (scope projects:write)",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/projects/:id/export-targets/schedules/:scheduleId",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "projects",
+                ":id",
+                "export-targets",
+                "schedules",
+                ":scheduleId"
+              ],
+              "variable": [
+                {
+                  "key": "id",
+                  "value": "{{project_id}}"
+                },
+                {
+                  "key": "scheduleId",
+                  "value": ""
+                }
+              ]
+            },
+            "description": "Sürdürülünce dünden başlanır; duraklatılan günler sonradan yüklenmez.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"status\": \"active\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Zamanlanmış yüklemeyi siler (scope projects:write)",
+          "request": {
+            "method": "DELETE",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/projects/:id/export-targets/schedules/:scheduleId",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "projects",
+                ":id",
+                "export-targets",
+                "schedules",
+                ":scheduleId"
+              ],
+              "variable": [
+                {
+                  "key": "id",
+                  "value": "{{project_id}}"
+                },
+                {
+                  "key": "scheduleId",
+                  "value": ""
+                }
+              ]
+            },
+            "description": "Zamanlanmış yüklemeyi siler (scope projects:write)"
           },
           "response": []
         },

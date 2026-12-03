@@ -265,6 +265,19 @@ test("Java köprüsünün FeralinConfig alan sırası Android çekirdeğiyle ayn
   assert.equal(argCount, fields.length);
 });
 
+test("Android ve iOS köprüsü olayı cordova platformuyla gönderir", () => {
+  const java = readFileSync(join(root, "src/android/FeralinPlugin.java"), "utf8");
+  assert.match(java, /WRAPPER_PLATFORM = "cordova";/);
+  assert.match(java, /return new FeralinConfig\([\s\S]*?\n\s*wrapperFrom\(map\),/);
+  assert.match(java, /new SdkWrapper\([^;]*WRAPPER_PLATFORM\);/);
+  assert.match(readFileSync(join(root, "src/ios/Plugin/FeralinCordovaPlugin.swift"), "utf8"), /bridge\.initialize\([^\n]*platform: \.cordova\)/);
+  // Çekirdekler ve toplayıcı şeması bu değeri kabul etmeli; işletim sistemi ilk açılışta os_name ile gider.
+  assert.match(readFileSync(join(root, "../android/feralin/src/main/kotlin/com/feralin/android/Types.kt"), "utf8"), /ALLOWED_PLATFORMS = setOf\([^)]*"cordova"/);
+  assert.match(readFileSync(join(root, "../swift/Sources/Feralin/FeralinClient.swift"), "utf8"), /enum WrapperPlatform: String[\s\S]*?case cordova\b/);
+  const schema = JSON.parse(readFileSync(join(root, "../../packages/schemas/utp/v1/event.schema.json"), "utf8"));
+  assert.ok(schema.properties.platform.enum.includes("cordova"));
+});
+
 test("plugin.xml ve package.json kimlikleri ve sürümleri tutarlı", () => {
   const xml = readFileSync(join(root, "plugin.xml"), "utf8");
   const pkg = JSON.parse(readFileSync(join(root, "package.json"), "utf8"));
@@ -276,4 +289,16 @@ test("plugin.xml ve package.json kimlikleri ve sürümleri tutarlı", () => {
   assert.equal(plugin.createFeralin(() => {}).SDK_VERSION, pkg.version);
   assert.match(xml, /<platform name="ios" package="swift">/);
   assert.match(xml, /<clobbers target="Feralin" \/>/);
+});
+
+test("identify e-posta ve telefonu yalnız yerel katmana verir; trackPushOpen yalnız dizgi alanları taşır", async () => {
+  const { exec, calls } = fakeExec({ identify: true, trackPushOpen: "po1" });
+  const feralin = plugin.createFeralin(exec);
+  assert.equal(await feralin.identify("uye-1", { email: "ayse@example.com", phone: 5, baska: "x" }), true);
+  assert.deepEqual(calls.at(-1).args, ["uye-1", { email: "ayse@example.com" }]);
+  assert.equal(await feralin.identify("uye-1"), true);
+  assert.deepEqual(calls.at(-1).args, ["uye-1"]);
+  assert.equal(await feralin.trackPushOpen({ utm_campaign: "bahar", badge: 3, fr_push_id: "p1" }), "po1");
+  assert.deepEqual(calls.at(-1).args, [{ utm_campaign: "bahar", fr_push_id: "p1" }]);
+  assert.equal(await feralin.trackPushOpen("x"), null);
 });

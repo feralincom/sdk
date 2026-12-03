@@ -17,3 +17,5 @@ export type {
   TrackOptions,
   UtpEvent,
 } from "./types.js";
+export { USER_DATA_PROPERTY, hashUserData, normalizeEmail, normalizePhone, googleEmail } from "./user-data.js";
+export type { HashedUserData, UserDataInput } from "./user-data.js";

@@ -1,6 +1,6 @@
 {
     "name": "feralin/feralin-php",
-    "version": "0.1.0",
+    "version": "0.2.0",
     "description": "Feralin PHP server SDK: UTP v1 events, consent passthrough, idempotent batches, backoff. No runtime dependencies.",
     "type": "library",
     "license": "MIT",

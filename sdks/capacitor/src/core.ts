@@ -14,6 +14,7 @@ import type {
   NativeConfig,
   NativeFeralin,
   RevenueInput,
+  UserData,
 } from "./definitions.js";
 
 export const SDK_NAME = "@feralin/capacitor";
@@ -288,9 +289,13 @@ export function createFeralin(native: NativeFeralin | null | undefined): Feralin
       return call((p) => p.screen({ name, properties: sanitizeProperties(properties) }), eventId);
     },
 
-    identify(userId: string) {
+    identify(userId: string, userData?: UserData) {
       if (typeof userId !== "string" || userId.length < 1 || userId.length > 128) return Promise.resolve(false);
-      return call((p) => p.identify({ userId }), ok);
+      if (!isObject(userData)) return call((p) => p.identify({ userId }), ok);
+      const data: UserData = {};
+      if (typeof userData.email === "string") data.email = userData.email;
+      if (typeof userData.phone === "string") data.phone = userData.phone;
+      return call((p) => p.identify({ userId, userData: data }), ok);
     },
 
     reset() {
@@ -378,6 +383,16 @@ export function createFeralin(native: NativeFeralin | null | undefined): Feralin
     setPushToken(token: string) {
       if (typeof token !== "string" || token.length < 20 || token.length > 4096) return Promise.resolve(null);
       return call((p) => p.setPushToken({ token }), eventId);
+    },
+
+    trackPushOpen(data: Record<string, unknown>) {
+      if (!isObject(data)) return Promise.resolve(null);
+      const strings: Record<string, string> = {};
+      for (const key of Object.keys(data)) {
+        const value = data[key];
+        if (typeof value === "string") strings[key] = value;
+      }
+      return call((p) => p.trackPushOpen({ data: strings }), eventId);
     },
 
     isUninstallCheck,

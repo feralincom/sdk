@@ -107,7 +107,8 @@ Future<void> _scenario() async {
 
   // Reklam ölçümü izniyle kurulum kaynağı (Play Install Referrer) okunur; adb kurulumunda kanıt yoktur.
   await Feralin.setConsent(const Consent(analytics: true, advertising: true));
-  await Future<void>.delayed(const Duration(seconds: 3));
+  // Kurulum kodu kuyruğa giren ilk olayla gider: Play servisi yavaşsa ilk açılış geç gelir, ekran olayı ondan önce üretilmez.
+  await _waitQueued(1);
   status = Feralin.getStatus();
   _report('izin', {
     'analytics': status.consent?.analytics,

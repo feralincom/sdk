@@ -10,7 +10,7 @@
 |---|---|
 | Dil | PHP |
 | Paket | `feralin/feralin-php` |
-| Sürüm | 0.1.0 |
+| Sürüm | 0.2.0 |
 | Yaşam döngüsü | REGISTRY_VERIFIED |
 | Kaynak dizin | `sdks/php` |
 | Registry | Packagist: **PUBLISHED** (sonraki adım: Packagist hesabı ve public Git deposu) |
@@ -52,7 +52,7 @@ $feralin->track('order_completed', ['order_id' => 'ord_1', 'fr_click' => $click]
 | event | SUPPORTED (yayınsız; gerçek toplayıcıyla sınandı) |
 | batch | PARTIAL (bellek içi kuyruk; exportPending ve importPending ile dışarı alınır, kalıcı değil) |
 | consent | SUPPORTED (yayınsız; istemci düzeyinde, fr_click reklam iznine bağlı) |
-| identity | PARTIAL (yayınsız; identify, reset, group → fr_group, setUserProperties → fr_user_properties, setGlobalProperties/clearGlobalProperties; PHPUnit testli; WSL e2e tüketicisi ve outbox denetimi geçti, kimlik denetim satırları önceden derlenmiş araçla ci-local sdk-php adımında doğrulanır) |
+| identity | PARTIAL (yayınsız; identify, reset, açık izinli e-posta/telefon özeti (fr_user_data; yalnız reklam ölçümü izniyle, düz değer kuyruğa girmez; Web ve Node ile ortak vektörler) feralin-php 0.2.0 adayında ve yalnız birim testli, group → fr_group, setUserProperties → fr_user_properties, setGlobalProperties/clearGlobalProperties; PHPUnit testli; WSL e2e tüketicisi ve outbox denetimi geçti, kimlik denetim satırları önceden derlenmiş araçla ci-local sdk-php adımında doğrulanır) |
 | attribution | N/A |
 | deeplink | N/A |
 | revenue | PARTIAL (trackRevenue → feralin_purchase istemci beyanı; verified yalnız sunucuda, makbuz doğrulayıcı BLOCKED_EXTERNAL; PHPUnit testli, gerçek toplayıcı e2e yok) |
@@ -66,7 +66,7 @@ $feralin->track('order_completed', ['order_id' => 'ord_1', 'fr_click' => $click]
 |---|---|---|
 | source | PASS |  |
 | build | PASS | composer install (path deposu, symlink'siz kopya) çalışma zamanı bağımlılığı olmadan autoload üretti. |
-| test | PASS | PHPUnit 10.5, 16 test (PHP 8.3.6, WSL Ubuntu 24.04; scripts/sdk-e2e/php-suite.sh). Windows'ta PHP yok. |
+| test | PASS | 3 Aralık 2026: PHPUnit 10.5, 35 test, 0 hata (PHP 8.3.6, WSL Ubuntu 24.04; scripts/sdk-e2e/php-suite.sh); ortak e-posta/telefon vektörleri dahil. Windows'ta PHPUnit koşmadı. |
 | registry | PASS | Packagist'te yayımlandı: feralin/feralin-php:0.1.0 (19 Kasım 2026; ayrı depo github.com/feralincom/feralin-php, etiket v0.1.0, commit 4f77d27; Packagist hesabı GitHub ile). Geri okuma: repo.packagist.org/p2/feralin/feralin-php.json sürüm 0.1.0, kaynak etiketli GitHub zipball. Composer ile temiz kurulum bu makinede koşulmadı (composer yok). Otomatik güncelleme kancası kurulmadı: yeni sürümde Packagist paket sayfasında Update. |
 | clean_install | PASS | Composer path deposundan boş tüketiciye kuruldu; yalnız feralin/feralin-php, çalışma zamanı bağımlılığı yok. |
 | event_receipt | PASS | scripts/sdk-e2e/run.mjs php (gerçek toplayıcı, WSL): 202=6 ve 401=1, outbox'ta 7 satır doğrulandı; fr_click izne bağlı, izinsiz SDK olay üretmez, idempotency. |

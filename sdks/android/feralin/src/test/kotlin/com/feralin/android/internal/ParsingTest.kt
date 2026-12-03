@@ -64,6 +64,31 @@ class ParsingTest {
     }
 
     @Test
+    fun googleTiklamaKimlikleriYalnizIstenirseVeDeseneUyarsaOkunur() {
+        val raw = "gclid=abc&gbraid=" + "a".repeat(513) + "&wbraid=w%20b%20c%20d&gclid=sonraki_gecerli"
+        assertTrue("varsayılan ayrıştırıcı (derin bağlantı, Galaxy Store, AppGallery) okumaz", AttributionParams.parseQuery("gclid=gizli_1234").isEmpty)
+        assertTrue("App Link adresindeki gclid bu işin kapsamı dışında", DeepLink.parse("https://go.example.com/a?gclid=gizli_1234")!!.params.isEmpty)
+        val params = AttributionParams.parseQuery(raw, googleClickIds = true)
+        assertTrue("kısa, uzun, boşluklu ilk değer düşer; sonraki tekrar yerine geçmez", params.googleClickIds.isEmpty())
+        assertTrue(params.isEmpty)
+
+        val first = AttributionParams.parseQuery("gclid=&gclid=ikinci_deger&wbraid=WB-1.2_3~", googleClickIds = true)
+        assertEquals(mapOf("wbraid" to "WB-1.2_3~"), first.googleClickIds)
+        assertEquals("512 karakter sınırı dahil", 512, AttributionParams.parseQuery("gbraid=" + "b".repeat(512), googleClickIds = true).googleClickIds["gbraid"]?.length)
+
+        val target = LinkedHashMap<String, Any?>()
+        AttributionParams.parseQuery("gclid=Cj0K_abc&utm_source=google", googleClickIds = true).writeTo(target)
+        assertEquals(mapOf("utm_source" to "google", "gclid" to "Cj0K_abc"), target)
+    }
+
+    @Test
+    fun googleTiklamaKimligiOrganikVarsayilaniKanitYapar() {
+        val params = AttributionParams.parseQuery("utm_source=(not%20set)&utm_medium=organic&gclid=Cj0K_abc", googleClickIds = true)
+        assertFalse(params.isEmpty)
+        assertFalse("gclid kanıttır", params.isPlayOrganicDefault)
+    }
+
+    @Test
     fun derinBaglantiTemizlenir() {
         val link = DeepLink.parse("HTTPS://user:pw@go.example.com:8443/a/b?token=s&fr_click=c1#frag")
         assertNotNull(link)

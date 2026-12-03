@@ -97,6 +97,9 @@ type Event struct {
 	OccurredAt time.Time
 	// Context isteğe bağlı bağlam.
 	Context *Context
+	// UserData reklam ağı eşleşmesi için e-posta/telefon; yalnız consent.Advertising true iken kullanılır. Olaya yalnız özet
+	// (`fr_user_data`) girer, düz değer hiçbir yere gitmez.
+	UserData UserData
 }
 
 // SDKInfo olayın hangi SDK ile üretildiğini belirtir.

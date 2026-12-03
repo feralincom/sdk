@@ -1,8 +1,16 @@
 # Değişiklik günlüğü
 
-Herkese açık depodan (github.com/feralincom/sdk) Git etiketiyle kurulur: `0.3.0` yayımlı (19 Kasım 2026). Swift kodu Linux'ta Swift 6.4.2 ile derlenir ve test edilir; Xcode, iOS cihazı ve StoreKit/SKAN'ın cihazdaki davranışı Mac gerektirir (`docs/MAC_GOREVLERI.md`). Doğrulama durumu `sdks/capabilities.yaml` içindedir.
+Herkese açık depodan (github.com/feralincom/sdk) Git etiketiyle kurulur: `0.4.0` yayımlı (25 Kasım 2026; önceki `0.3.0`, 19 Kasım 2026). Swift kodu Linux'ta Swift 6.4.2 ile derlenir ve test edilir; Xcode, iOS cihazı ve StoreKit/SKAN'ın cihazdaki davranışı Mac gerektirir (`docs/MAC_GOREVLERI.md`). Doğrulama durumu `sdks/capabilities.yaml` içindedir.
 
-## 0.4.0 (yayın adayı, 25 Kasım 2026; Git etiketi `0.4.0` gönderilince yayımlanır)
+## 0.5.0 (yayın adayı)
+
+Yayımlı Git etiketi `0.4.0`dır; ekleyici, mevcut çağrılar değişmedi.
+
+- E-posta/telefon özeti (`UserData.swift`, 3 Aralık 2026): `try client.identify(id, userData: UserData(email:phone:))`. Yalnız özet, reklam ölçümü izniyle (ATT, izin süresi ve `childDirected` dâhil) `fr_user_data` olarak gider; düz değer kuyruğa, diske, loga ve ağa yazılmaz. İzin, ATT ya da süre yüzünden kapanırsa özet bellekten, kuyruktan ve diskten silinir. Apple platformlarında CryptoKit (`canImport`), Linux'ta SDK'nın kendi SHA-256'sı. Normalize kuralı ve SHA-256 özeti Web ve Node SDK ile aynıdır (ortak vektörler `packages/sdk-web/test/user-data-vectors.json`). Linux'ta Swift 6.4.2 ile `swift test` 157 XCTest geçti; CryptoKit dalı Mac'te derlenmedi.
+- İlk açılış olayı işletim sistemini de bildirir: `trackFirstOpen` Apple platformlarında `os_name` ekler (`FeralinInstallSource.osName`: `ios`, `macos`, `tvos`, `watchos`, `visionos`; derleme hedefinden, cihazdan veri okunmaz; Mac Catalyst `macos`). Sarmalayıcı olayının `platform` değeri işletim sistemini söylemediğinde sunucu reklam ağına gidecek uygulama olayının işletim sistemini buradan okur. Linux'ta nil döner ve alan eklenmez (`testFirstOpenReportsOperatingSystemName`). Apple hedeflerindeki `#if os(...)` dalları Mac'te derlenmedi (28 Kasım 2026).
+- `SDKIdentity(name:version:platform:)`: isteğe bağlı `platform` (`.cordova`, `.capacitor`) olayın `platform` alanını belirler (resmî sarmalayıcılar için; verilmezse davranış aynıdır). İşletim sistemine bağlı davranış (devam kodu yalnız iOS'ta) ve `os_name` değişmez. `testWrapperPlatformIsEventPlatformOnly`; Linux'ta `swift test` 158 XCTest (3 Aralık 2026).
+
+## 0.4.0 (25 Kasım 2026; Git etiketi `0.4.0`, herkese açık depo commit 5ed7cfc)
 
 - Satın alma geliri (`Revenue.swift`): `trackRevenue(_:)` ve `trackRevenue(amount:currency:productID:transactionID:...)` → `feralin_purchase` (Android, Flutter ve Web ile aynı sözleşme; `verified` düşer, tutar küçük birimde tam sayı, üs kuralı sunucuyla aynı). Aynı işlem bu kurulumda ikinci kez kuyruğa girmez (`storageDirectory` verilirse `feralin-purchases-v1.json`). Yeni türler `RevenueInput`, `PurchaseType`, `PurchaseReceipt`, `MinorUnits`, `StoreKitCaptureOutcome`.
 - StoreKit 2 (`StoreKitCapture.swift`, `#if canImport(StoreKit)`): `trackStoreKitPurchase`, `trackStoreKitTransaction`, `startStoreKitTransactionCapture` ve `Configuration.captureStoreKitTransactions` (varsayılan kapalı). Yalnız doğrulanmış işlem gider, JWS makbuz belirtecidir; iade, üst aboneliğe geçiş ve aile paylaşımı gelir sayılmaz. Xcode'da derlenmedi.

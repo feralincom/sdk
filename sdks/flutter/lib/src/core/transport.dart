@@ -139,3 +139,25 @@ Future<TransportResponse?> ioShortLinkFetch(
     client.close(force: true);
   }
 }
+
+/// ESP tıklama izleme adresinin tek adımı: GET, yönlendirme izlenmez, 5 sn sınır. Yalnız durum kodu ve `Location` okunur; gövde
+/// indirilmeden bağlantı kapatılır. Ağ hatasında fırlatır; `TrackedLinkResolver` yakalar.
+Future<({int status, String? location})> ioTrackedLinkHop(Uri url) async {
+  const timeout = Duration(seconds: 5);
+  final client = HttpClient()
+    ..connectionTimeout = timeout
+    ..userAgent = 'feralin-flutter-link-resolver';
+  try {
+    return await () async {
+      final request = await client.getUrl(url);
+      request.followRedirects = false;
+      final response = await request.close();
+      return (
+        status: response.statusCode,
+        location: response.headers.value(HttpHeaders.locationHeader),
+      );
+    }().timeout(timeout);
+  } finally {
+    client.close(force: true);
+  }
+}

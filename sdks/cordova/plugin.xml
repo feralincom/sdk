@@ -34,7 +34,7 @@
         </config-file>
         <source-file src="src/android/FeralinPlugin.java" target-dir="src/com/feralin/cordova" />
         <!-- Çekirdek AAR'ı scripts/vendor.mjs üretir (Maven Central yayını yok). -->
-        <lib-file src="src/android/libs/feralin-android-0.1.0.aar" />
+        <lib-file src="src/android/libs/feralin-android-0.2.0.aar" />
         <framework src="src/android/feralin.gradle" custom="true" type="gradleReference" />
     </platform>
 

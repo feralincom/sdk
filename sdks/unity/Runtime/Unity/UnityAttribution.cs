@@ -58,6 +58,19 @@ namespace Feralin.Unity
 #endif
         }
 
+        /// <summary>
+        /// Google reklam kimliği okuyucusu: Android oyuncuda <c>play-services-ads-identifier</c> (kitaplığı ve <c>AD_ID</c> iznini oyun ekler);
+        /// diğer platformlarda <c>null</c>. iOS'ta SDK AdSupport'a bağlanmaz: IDFA'yı oyun <c>FeralinBehaviour.AdvertisingIdSource</c> ile verir.
+        /// </summary>
+        public static IAdvertisingIdSource CreateAdvertisingIdSource()
+        {
+#if UNITY_ANDROID && !UNITY_EDITOR
+            return new AndroidAdvertisingIdSource();
+#else
+            return null;
+#endif
+        }
+
         public static IInstallReferrerSource CreateInstallReferrerSource()
         {
 #if UNITY_ANDROID && !UNITY_EDITOR
@@ -234,6 +247,41 @@ namespace Feralin.Unity
     }
 
 #if UNITY_ANDROID && !UNITY_EDITOR
+    /// <summary>İsteğe bağlı Google reklam kimliği; yalnız açıkça istenirse (<c>CollectAdvertisingId</c>) oluşturulur.</summary>
+    internal sealed class AndroidAdvertisingIdSource : IAdvertisingIdSource
+    {
+        // Google'ın çağrısı engelleyicidir ve ana iş parçacığında hata verir; ayrı iş parçacığında okunur. Değer günlüğe yazılmaz.
+        public void Read(Action<string> onResult)
+        {
+            ThreadPool.QueueUserWorkItem(_ =>
+            {
+                string value = null;
+                AndroidJNI.AttachCurrentThread();
+                try
+                {
+                    using (var player = new AndroidJavaClass("com.unity3d.player.UnityPlayer"))
+                    using (var activity = player.GetStatic<AndroidJavaObject>("currentActivity"))
+                    using (var context = activity.Call<AndroidJavaObject>("getApplicationContext"))
+                    using (var client = new AndroidJavaClass("com.google.android.gms.ads.identifier.AdvertisingIdClient"))
+                    using (var info = client.CallStatic<AndroidJavaObject>("getAdvertisingIdInfo", context))
+                    {
+                        // Kullanıcı reklam kişiselleştirmeyi kapattıysa kimlik verilmez.
+                        value = info.Call<bool>("isLimitAdTrackingEnabled") ? null : info.Call<string>("getId");
+                    }
+                }
+                catch (Exception)
+                {
+                    // Kitaplık yok, Play Services yok ya da izin eksik: kimlik okunmaz.
+                }
+                finally
+                {
+                    AndroidJNI.DetachCurrentThread();
+                }
+                onResult(value);
+            });
+        }
+    }
+
     /// <summary>
     /// Resmî <c>com.android.installreferrer:installreferrer</c> kitaplığı (bağımlılık <c>Editor/FeralinDependencies.xml</c> ya da elle
     /// Gradle ile gelir). Üç deneme, sekiz saniye zaman aşımı; kitaplık yoksa ya da servis erişilemezse <c>null</c> (kanıt yok).

@@ -2,5 +2,6 @@ dist/
 android/build/
 android/.gradle/
 android/maven-repo/
+ios/Feralin/
 android/local.properties
 *.tgz

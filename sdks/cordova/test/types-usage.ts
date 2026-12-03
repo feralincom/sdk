@@ -17,6 +17,8 @@ export async function usage(): Promise<void> {
   if (!ready) return;
   const id: string | null = await feralin.track("level_up", { level: 3 });
   await feralin.trackRevenue(revenue);
+  await feralin.identify("user_42", { email: "ayse@example.com", phone: "+905551112233" });
+  await feralin.trackPushOpen({ utm_campaign: "bahar" });
   const first = await feralin.trackFirstOpen();
   const status: "sent" | "automatic" | "already_sent" | "skipped" | "not_initialized" = first.status;
   await feralin.consumeDeferredDeepLink((link: DeferredDeepLink) => link.path);

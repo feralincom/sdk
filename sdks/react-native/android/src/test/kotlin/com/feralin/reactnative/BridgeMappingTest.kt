@@ -67,6 +67,27 @@ class BridgeMappingTest {
     }
 
     @Test
+    fun `cocuk kipi, izin suresi ve reklam kimligi secenegi cekirdege iletilir`() {
+        val defaults = BridgeMapping.configFrom(base)!!
+        assertFalse(defaults.childDirected)
+        assertNull(defaults.consentMaxAgeDays)
+        assertFalse(defaults.collectAdvertisingId)
+        val config = BridgeMapping.configFrom(base + mapOf("childDirected" to true, "consentMaxAgeDays" to 180.0, "collectAdvertisingId" to true))!!
+        assertEquals(true, config.childDirected)
+        assertEquals(180, config.consentMaxAgeDays)
+        assertEquals(true, config.collectAdvertisingId)
+    }
+
+    @Test
+    fun `e-posta ve telefon yalniz dizgiyse cekirdege gecer, gosterimde duz deger yoktur`() {
+        val data = BridgeMapping.userDataFrom(mapOf("email" to "ayse@example.com", "phone" to 5.0, "baska" to "x"))
+        assertEquals("ayse@example.com", data.email)
+        assertNull(data.phone)
+        assertFalse(data.toString().contains("ayse"))
+        assertNull(BridgeMapping.userDataFrom(null).email)
+    }
+
+    @Test
     fun `eksik anahtar veya adres reddedilir`() {
         assertNull(BridgeMapping.configFrom(mapOf("collectUrl" to "https://c")))
         assertNull(BridgeMapping.configFrom(mapOf("projectKey" to "pk_x")))
@@ -99,5 +120,12 @@ class BridgeMappingTest {
         assertEquals(mapOf("analytics" to true, "advertising" to true), status["consent"])
         assertFalse(status.containsKey("projectKey"))
         assertEquals(mapOf("sent" to 1, "accepted" to 1, "rejected" to 0, "status" to 202, "batchId" to "b"), BridgeMapping.flushToMap(FlushResult(1, 1, 0, 202, "b")))
+    }
+
+    @Test
+    fun `bildirim verisinden yalniz dizgi degerler cekirdege gider`() {
+        val data = BridgeMapping.pushDataFrom(mapOf("utm_campaign" to "bahar", "badge" to 3.0, "nested" to mapOf("a" to "b"), "fr_push_id" to "p1", "bos" to null))
+        assertEquals(mapOf("utm_campaign" to "bahar", "fr_push_id" to "p1"), data)
+        assertEquals(emptyMap<String, String>(), BridgeMapping.pushDataFrom(null))
     }
 }

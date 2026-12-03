@@ -1,6 +1,6 @@
 [package]
 name = "feralin"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2021"
 # ureq 3.5 ve getrandom 0.4 Rust 1.85 ister.
 rust-version = "1.85"
@@ -19,6 +19,8 @@ exclude = ["tauri-plugin-feralin/", "target/"]
 ureq = { version = "3.5", default-features = false, features = ["rustls"] }
 serde_json = "1"
 getrandom = "0.4"
+# E-posta/telefon özeti (RustCrypto, saf Rust).
+sha2 = { version = "0.10", default-features = false }
 
 [workspace]
 members = ["tauri-plugin-feralin"]

@@ -1,5 +1,9 @@
 # Değişiklikler
 
+## Yayımlanmamış (28 Kasım 2026, saas-api 0239)
+
+- `TrackOptions.userData` (`{ email, phone }`): değer bu süreçte normalize edilip SHA-256 ile özetlenir, olaya yalnız özet (`fr_user_data`) ve yalnız `consent.advertising === true` iken girer; düz değer kuyruğa, diske ve Feralin'e gitmez. `hashUserData`, `normalizeEmail`, `normalizePhone`, `googleEmail` dışa aktarılır. Çağıranın verdiği `fr_user_data` özelliği düşer.
+
 ## 0.2.0 (yayın adayı, 25 Kasım 2026)
 
 Ekleyici sürüm: kalıcı kuyruk isteğe bağlıdır, verilmezse davranış 0.1.0 ile aynıdır.

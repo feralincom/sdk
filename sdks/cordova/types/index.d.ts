@@ -108,6 +108,12 @@ export interface FeralinStatus {
   userId: string | null;
 }
 
+/** Düz e-posta/telefon; cihazda özetlenir ve atılır. Telefon ülke koduyla (`+90…`) verilmelidir. */
+export interface UserData {
+  email?: string;
+  phone?: string;
+}
+
 export interface FeralinCordova {
   readonly SDK_NAME: string;
   readonly SDK_VERSION: string;
@@ -116,7 +122,7 @@ export interface FeralinCordova {
   optOut(): Promise<boolean>;
   track(name: string, properties?: Record<string, unknown>): Promise<string | null>;
   screen(name: string, properties?: Record<string, unknown>): Promise<string | null>;
-  identify(userId: string): Promise<boolean>;
+  identify(userId: string, userData?: UserData): Promise<boolean>;
   reset(): Promise<boolean>;
   group(groupId: string, traits?: Record<string, unknown>): Promise<string | null>;
   setUserProperties(properties: Record<string, unknown>): Promise<string | null>;
@@ -130,6 +136,7 @@ export interface FeralinCordova {
   handleShortLink(url: string): Promise<LinkOpen>;
   consumeDeferredDeepLink(callback?: (link: DeferredDeepLink) => void): Promise<DeferredDeepLink>;
   setPushToken(token: string): Promise<string | null>;
+  trackPushOpen(data: Record<string, unknown>): Promise<string | null>;
   /** Push iletisinin verisi (`data` / `userInfo`) Feralin kaldırma ölçümü bildirimi mi? `true` ise bildirimi göstermeyin. */
   isUninstallCheck(data: Record<string, unknown> | null | undefined): boolean;
   installIdentifier(): Promise<string | null>;

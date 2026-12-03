@@ -8,7 +8,7 @@
 |---|---|
 | Kod, birim testleri, `dotnet pack` | Geçiyor |
 | Gerçek `services/collect` + PostgreSQL, `.nupkg` temiz kurulum, QA-C yerel | `scripts/sdk-e2e/run.mjs dotnet` ile doğrulandı |
-| NuGet yayını | Yayında: `Feralin.Sdk` ve `Feralin.Sdk.AspNetCore` 0.1.0 (19 Kasım 2026); `dotnet add package Feralin.Sdk` |
+| NuGet yayını | Yayında: `Feralin.Sdk` ve `Feralin.Sdk.AspNetCore` 0.1.0 (19 Kasım 2026); `dotnet add package Feralin.Sdk`. Bu kaynak `0.2.0` yayın adayıdır, henüz yayımlanmadı |
 | Gelir doğrulaması (QA-C F5 kısmı) | Kısmi: `TrackRevenue` `feralin_purchase` istemci beyanı üretir; `verified` yalnız sunucu makbuz doğrulayıcısıyla (adaptör BLOCKED_EXTERNAL) |
 
 ## Kurulum
@@ -18,7 +18,7 @@ nuget.org'dan: `dotnet add package Feralin.Sdk` (ASP.NET Core için `Feralin.Sdk
 ```bash
 dotnet pack src/Feralin.Sdk/Feralin.Sdk.csproj -c Release -o ./paketler
 dotnet pack src/Feralin.Sdk.AspNetCore/Feralin.Sdk.AspNetCore.csproj -c Release -o ./paketler
-dotnet add package Feralin.Sdk.AspNetCore --version 0.1.0 --source ./paketler
+dotnet add package Feralin.Sdk.AspNetCore --version 0.2.0 --source ./paketler
 ```
 
 ## Kullanım
@@ -70,6 +70,19 @@ client.Group("acme-team", new Dictionary<string, object?> { ["plan"] = "team" },
 - `group_id` 1-128 karakter, `@` ve kontrol karakteri içermez; uymazsa olay üretilmez (`null`).
 - Global özellik: `null` değer anahtarı siler, `ClearGlobalProperties` hepsini siler, toplam en çok 50 anahtar. Olayın kendi özelliği aynı anahtarda kazanır. Sunucu SDK'sında bütün kullanıcılara ortaktır; `Reset` silmez.
 - Toplayıcı yalnız projenin özellik izin listesindeki anahtarları saklar; liste boşsa olay sayılır ama özellik saklanmaz.
+
+## E-posta ve telefon özeti (reklam ağı eşleşmesi)
+
+```csharp
+client.Track("sign_up", options: new TrackOptions
+{
+    UserId = "user_42",
+    Consent = new Consent(true, Advertising: true),
+    UserData = new UserData { Email = email, Phone = "+905551112233" },
+});
+```
+
+Değer bu süreçte normalize edilir, SHA-256 ile özetlenir ve atılır: kuyruğa, günlüğe ve ağa düz değer yazılmaz. Özet yalnız `Advertising == true` iken üretilir ve olaya `fr_user_data` olarak eklenir (`em`, gmail için `em_google`, E.164 `ph`, `+`suz `ph_digits`). İzin yoksa, `fr_` sistem olaylarında ya da olayda 100 özellik varsa eklenmez; çağıranın verdiği `fr_user_data` özelliği düşer. `TrackRevenue` da aynı seçeneği alır. Telefonu ülke koduyla (`+90…`) verin. Kurallar Web ve Node SDK ile aynıdır (ortak vektörler `packages/sdk-web/test/user-data-vectors.json`). Toplayıcı özeti olay deposuna yazmaz. 0.2.0 adayında; yayımlı 0.1.0'da yoktur.
 
 ## Hata yakalama (`fr_error`)
 

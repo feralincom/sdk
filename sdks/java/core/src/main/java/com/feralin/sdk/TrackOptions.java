@@ -9,6 +9,7 @@ public final class TrackOptions {
     private final String sessionId;
     private final Instant occurredAt;
     private final Context context;
+    private final UserData userData;
 
     private TrackOptions(Builder builder) {
         userId = builder.userId;
@@ -16,6 +17,7 @@ public final class TrackOptions {
         sessionId = builder.sessionId;
         occurredAt = builder.occurredAt;
         context = builder.context;
+        userData = builder.userData;
     }
 
     /**
@@ -47,6 +49,10 @@ public final class TrackOptions {
         return context;
     }
 
+    UserData userData() {
+        return userData;
+    }
+
     /** {@link TrackOptions} kurucusu. */
     public static final class Builder {
         private String userId;
@@ -54,6 +60,7 @@ public final class TrackOptions {
         private String sessionId;
         private Instant occurredAt;
         private Context context;
+        private UserData userData;
 
         private Builder() {
         }
@@ -100,6 +107,18 @@ public final class TrackOptions {
          */
         public Builder context(Context value) {
             context = value;
+            return this;
+        }
+
+        /**
+         * Reklam ağı eşleşmesi için e-posta/telefon; yalnız {@link Consent#advertising()} açıkken kullanılır. Olaya yalnız özet
+         * ({@code fr_user_data}) girer, düz değer hiçbir yere gitmez.
+         *
+         * @param value e-posta/telefon
+         * @return bu kurucu
+         */
+        public Builder userData(UserData value) {
+            userData = value;
             return this;
         }
 

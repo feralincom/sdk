@@ -65,6 +65,22 @@ Bileşen sahneye `Feralin/Feralin` menüsüyle de eklenebilir; o durumda anahtar
 - Analitik izniyle rastgele bir `anonymous_id` üretilir ve PlayerPrefs'te tutulur; izin geri çekilince ve `Client.Reset()` çağrısında silinir. `SystemInfo.deviceUniqueIdentifier` kullanılmaz.
 - `Identify` için oyunun kendi oyuncu kimliğini verin; e-posta veya telefon vermeyin.
 
+### E-posta ve telefon özeti (reklam ağı eşleşmesi)
+
+```csharp
+FeralinBehaviour.Instance.Client.Identify("oyuncu_42", new UserData(email: girisEpostasi, phone: "+905551112233"));
+```
+
+Değer cihazda normalize edilir, SHA-256 ile özetlenir ve atılır: kuyruğa, diske, loga ve ağa düz değer yazılmaz. Özet yalnız reklam ölçümü izni açıkken üretilir ve `fr_` sistem olayları dışındaki olaylara `fr_user_data` olarak eklenir. İzin yoksa ya da çocuk kipi açıksa hiçbir şey üretilmez; izin sonradan verilirse çağrıyı yineleyin. Kullanıcı değişince, izin geri çekilince ve çıkışta özet silinir. Telefonu ülke koduyla (`+90…`) verin. Toplayıcı özeti olay deposuna yazmaz; yalnız panelde açık bir reklam ağı dönüşüm hedefi varsa kullanır. Kurallar Web ve Node SDK ile aynıdır. Cihazda denenmedi.
+
+### Çocuk kipi, izin süresi ve reklam kimliği
+
+`FeralinBehaviour` alanları ya da `FeralinBehaviour.Initialize(..., childDirected, consentMaxAgeDays, collectAdvertisingId)`:
+
+- `childDirected`: reklam ölçümü ve kişiselleştirme izni her zaman kapalı sayılır (COPPA).
+- `consentMaxAgeDays`: süre dolunca `Client.GetStatus().AdvertisingConsentExpired` true olur; kullanıcı yeniden onaylayınca `Client.ConfirmAdvertisingConsent()` çağırın.
+- `collectAdvertisingId` (varsayılan kapalı): kimlik ilk açılışta, yalnız reklam ölçümü izniyle bir kez okunur. Android'de oyun `play-services-ads-identifier` kütüphanesini ve `AD_ID` iznini ekler. iOS'ta SDK AdSupport'a bağlanmaz: `FeralinBehaviour.AdvertisingIdSource` ile IDFA'yı oyun verir. Cihazda denenmedi.
+
 ## Olay sözleşmesi (diğer mobil SDK'larla ortak)
 
 | Yöntem | Olay | Özellikler |
@@ -129,7 +145,7 @@ Anahtar alınamazsa (Keystore bozuk, Keychain okunamıyor) düz metne **düşül
 
 ## Atıf ve bağlantılar
 
-- **Android Play Install Referrer:** kurulumda bir kez okunur, `app_first_open` olayına `attribution_source=play_install_referrer`, `fr_click` ve izin listesindeki `utm_*` yazılır. Play'in tıklama yokken döndürdüğü `organic` varsayılanı kanıt sayılmaz. Reklam izni yoksa referrer **okunmaz**; izin sonradan gelirse bir kez okunur ve kanıt `consent_followup` işaretli `deep_link_opened` ile taşınır. `fr_dl` ile gelen ertelenmiş derin bağlantı yolu `Client.ConsumeDeferredDeepLink()` ile bir kez teslim edilir.
+- **Android Play Install Referrer:** kurulumda bir kez okunur, `app_first_open` olayına `attribution_source=play_install_referrer`, `fr_click`, izin listesindeki `utm_*` ve Google Ads uygulama kampanyasının `gclid`, `gbraid`, `wbraid` değerleri (desen `^[A-Za-z0-9._~-]{4,512}$`) yazılır. Play'in tıklama yokken döndürdüğü `organic` varsayılanı kanıt sayılmaz; Google tıklama kimliği varsa kanıttır. Reklam izni yoksa referrer **okunmaz**; izin sonradan gelirse bir kez okunur ve kanıt `consent_followup` işaretli `deep_link_opened` ile taşınır. `fr_dl` ile gelen ertelenmiş derin bağlantı yolu `Client.ConsumeDeferredDeepLink()` ile bir kez teslim edilir.
 - **Kurulum mağazası (Android):** `app_first_open` olayı `install_store` özelliğini taşır: uygulamayı kuran paketten türetilen kapalı listeden bir değer (`google_play`, `samsung_galaxy_store`, `huawei_appgallery`, `amazon_appstore`, `xiaomi_getapps`, `oppo_app_market`, `vivo_app_store`, `honor_app_market`, `sideload`, `unknown`, `other`). Yapılandırma ve ek Java eklentisi gerekmez (`FeralinBehaviour` kaynağı kendisi verir; `FeralinOptions.InstallStoreSource`). Kişisel veri ya da atıf kanıtı olmadığından reklam izninden bağımsız eklenir (analitik izni yine şarttır). Listede olmayan kurucunun paket adı gönderilmez (`other`); değer işletim sisteminin bildirdiğidir, mağaza tarafından doğrulanmaz. Okunamazsa alan eklenmez, ilk açılış yine üretilir. iOS, Editor ve masaüstünde alan yoktur. Sınıflayıcı ve çekirdek davranışı birim testlidir; `PackageManager` okuması (JNI) cihazda sınanmadı.
 - **Huawei AppGallery kurulum yönlendiricisi (Android):** Play kanıt vermezse (hizmet yok, boş ya da organik varsayılan) AppGallery'nin içerik sağlayıcısındaki `referrer` değeri okunur (`FeralinHuaweiReferrer.java`, `FeralinOptions.HuaweiReferrerSource`); kanıt `attribution_source=huawei_install_referrer` ile gider. Yalnız reklam ölçümü izni açıkken okunur ve aynı izin listesinden (`fr_click`, `fr_dl`, `utm_*`) geçer. Android 11 ve üzerinde `Assets/Plugins/Android/AndroidManifest.xml` içine `<queries><package android:name="com.huawei.appmarket" /></queries>` elle eklenmelidir. Zincir ve ayrıştırma birim testlidir; Java köprüsü ve gerçek Huawei cihazı denenmedi, sütun sırası Huawei belgesinden alınmıştır.
 - **Emülatör işareti (Android):** `android.os.Build` alanları saf C# sınıflayıcıdan (`EmulatorCheck.IsEmulator`) geçer; emülatörse `app_first_open` olayına `device_emulator: true` eklenir, değilse alan yoktur (`FeralinOptions.EmulatorSource`). `Build` alanlarının kendisi gönderilmez. Sezgiseldir: sunucuda kesin kanıt değil, işarettir. Sınıflayıcı birim testlidir; cihazda denenmedi.
@@ -146,6 +162,29 @@ client.HandleShortLink(url, open => SceneRouter.Open(open.Destination)); // ör.
 ```
 
 Markalı alan: `FeralinOptions.ShortLinkHosts`. Cihaz sınıfı (`ios`, `android`, `desktop`) `Application.platform` değerinden verilir; model gönderilmez. Kendi `IFeralinTransport` sınıfınızı yazdıysanız `TransportRequest.Method` değerine uyun. Analitik izni yoksa istek yapılmaz.
+
+### ESP tıklama izleme adresi
+
+E-posta servis sağlayıcısı (SendGrid, Iterable, Braze, Klaviyo…) e-postadaki kısa linki kendi tıklama alanına sarar; oyun bu sarılı adresle açılırsa önce çözün, sonra olağan akışa verin:
+
+```csharp
+FeralinBehaviour.ResolveTrackedLink(url, resolved => client.HandleShortLink(resolved, open => SceneRouter.Open(open.Destination)));
+```
+
+Yönlendirmeler izlenmeden en çok 4 adım okunur: her adımda `GET` (`redirectLimit = 0`, 5 sn zaman aşımı, `User-Agent: feralin-unity-link-resolver`), yalnız durum kodu ve `Location` başlığı. Yalnız `https` izlenir; 3xx değilse, `Location` boşsa ya da hata olursa o anki adres döner. İzin gerektirmez, olay üretmez; ESP bu isteği tıklama olarak kaydeder. Ana iş parçacığından çağrılır. Kendi ağ katmanınızla: `FeralinClient.ResolveTrackedLink(url, open, onResult)` (`TrackedLinkOpener`, `TrackedLinkResolver`). WebGL'de tarayıcı yönlendirmeyi kendisi izlediği için adres çözülmeden döner. Mantık birim testlidir; `UnityWebRequest` adımı Unity Editor'da derlenmedi ve cihazda denenmedi.
+
+## Push bildirimleri
+
+```csharp
+client.SetPushToken(token);            // fr_push_token (kaldırma ölçümü)
+if (FeralinClient.IsUninstallCheck(data)) return; // Feralin'in sessiz denetim bildirimi: yok sayın
+client.TrackPushOpen(data);            // fr_push_open; data: IDictionary<string, string>
+```
+
+- **`SetPushToken`:** Android'de FCM kayıt belirteci, iOS'ta APNs cihaz belirtecinin onaltılı dizgisi verilir (belirteci push eklentiniz sağlar; SDK kendisi okumaz). Belirteç kırpılır; 20-4096 karakter ve `[A-Za-z0-9:_.=-]` dışındaysa olay üretilmez. Aynı belirteç aynı süreçte ikinci kez gönderilmez; izin yokken çağrı olay üretmez ve sonraki çağrı yeniden dener. Panelde kaldırma ölçümü açık değilse sunucu belirteci saklamaz.
+- **`TrackPushOpen`:** bildirim verisinden yalnız `utm_source`, `utm_medium`, `utm_campaign`, `utm_term`, `utm_content` ve `fr_push_id` (`push_id` olarak) taşınır; başlık, gövde ve öteki veri gitmez. Değer kırpıldıktan sonra 1-128 karakter olmalı, denetim karakteri içermemelidir. `utm_medium` yoksa `push` yazılır. `fr_uninstall_check == "1"` taşıyan bildirim açılış sayılmaz (`null`). Bildirimdeki Feralin linkini ayrıca `HandleDeepLink` ile işleyin.
+
+Android ve Swift SDK'larla aynı sözleşmedir; çekirdek birim testlidir, gerçek FCM/APNs bildirimiyle cihazda denenmedi.
 
 ## Gönderim
 
@@ -199,3 +238,24 @@ gerekmez. Yapılacaklar:
 ```
 
 Veri yalnız reklam ölçümü izni (`consent.advertising`) açıkken okunur; içerik şifrelidir ve uygulamada açılmaz.
+
+## İşletim sistemi bildirimi (reklam ağına uygulama olayı)
+
+Unity olayının `platform` değeri `unity`dir ve oyunun Android'de mi, iOS'ta mı, masaüstünde mi çalıştığını söylemez. `FeralinBehaviour`
+ilk açılış olayına (`app_first_open`) kurulumun işletim sistemini ve sürümünü ekler: `os_name` (`Application.platform` değerinden:
+`android`, `ios`, `windows`, `macos`, `linux`, `webgl`, `tvos`, `visionos`, `playstation`, `xbox`, `switch`) ve `os_version`
+(`SystemInfo.operatingSystem` metnindeki sürüm numarası, ör. `14`, `17.4.1`). Cihaz kimliği ya da modeli değildir; reklam izninden
+bağımsızdır.
+
+Panelde bir reklam ağı dönüşüm hedefi (Meta, TikTok, Snap, Pinterest) açıksa sunucu eşlenmiş olayları ağa uygulama olayı olarak yalnız
+`os_name` değeri `android` ya da `ios` olan kurulumdan gönderir; masaüstü, konsol ve WebGL kurulumunun olayı gönderilmez ("kurulumun
+işletim sistemi Android ya da iOS değil").
+
+- Çekirdeği `FeralinBehaviour` olmadan kullanıyorsanız `FeralinOptions.OperatingSystem = OperatingSystemInfo.FromUnity(Application.platform.ToString(), SystemInfo.operatingSystem)` verin.
+- Bu sürümden önce kurulmuş kurulumlar işletim sistemini bildirmedi (ilk açılış kurulum başına bir kez gönderilir); onların olayı reklam
+  ağına gitmez ("kurulum işletim sistemini bildirmedi"). İsterseniz eşlediğiniz olaya `os_name` ve `os_version` özelliklerini kendiniz
+  ekleyin: sunucu olayın kendi değerini kurulum bildiriminden önce okur.
+- iOS'ta Unity SDK'sı reklam iznini ATT "henüz sorulmadı" durumunda da açık tutar; bu yüzden sunucu Unity iOS olayında ağa ATT onayı
+  bildirmez (Meta ve Snap `advertiser_tracking_enabled: 0`, TikTok `att_status` gönderilmez).
+- TikTok ve Snap ayrıca projenin kayıtlı uygulama kimliğini ister (Android paket adı, iOS App Store kimliği).
+- Unity Editor'da derlenmedi, cihazda ve gerçek reklam hesabıyla denenmedi.

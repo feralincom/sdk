@@ -3,12 +3,15 @@ use std::time::SystemTime;
 use serde_json::{json, Map, Value};
 
 use crate::error::{DeliveryError, Error};
+use crate::userdata::UserData;
 
 pub(crate) const MAX_EVENT_NAME_LENGTH: usize = 100;
 pub(crate) const MAX_PROPERTIES: usize = 100;
 pub(crate) const MAX_IDENTIFIER_LENGTH: usize = 128;
 /// Reklam izni yoksa olaydan çıkarılan özellik.
 pub const ATTRIBUTION_CLICK_PROPERTY: &str = "fr_click";
+/// SDK ve ürün sistem olaylarının öneki; bu olaylara e-posta/telefon özeti eklenmez.
+pub(crate) const SYSTEM_EVENT_PREFIX: &str = "fr_";
 
 /// İzin anlık görüntüsü. `analytics` false ise hiçbir olay üretilmez. Varsayılan hepsi kapalıdır.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -98,6 +101,7 @@ pub struct Event {
     pub(crate) session_id: Option<String>,
     pub(crate) occurred_at: Option<SystemTime>,
     pub(crate) context: Option<Context>,
+    pub(crate) user_data: Option<UserData>,
 }
 
 impl Event {
@@ -139,6 +143,13 @@ impl Event {
 
     pub fn context(mut self, value: Context) -> Self {
         self.context = Some(value);
+        self
+    }
+
+    /// Reklam ağı eşleşmesi için e-posta/telefon; yalnız `consent.advertising` true iken kullanılır. Olaya yalnız özet (`fr_user_data`)
+    /// girer, düz değer hiçbir yere gitmez.
+    pub fn user_data(mut self, value: UserData) -> Self {
+        self.user_data = Some(value);
         self
     }
 }

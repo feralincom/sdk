@@ -45,6 +45,11 @@ export interface TrackOptions {
   context?: EventContext;
   /** O olayın son kullanıcısına ait izin. Verilmezse istemcinin varsayılanı kullanılır. */
   consent?: Consent;
+  /**
+   * Reklam ağı eşleşmesi için e-posta/telefon (yalnız `consent.advertising === true` iken kullanılır). Değer bu süreçte normalize edilip
+   * SHA-256 ile özetlenir; olaya yalnız özet (`fr_user_data`) girer, düz değer hiçbir yere gitmez. Telefon ülke koduyla (`+90…`) verilir.
+   */
+  userData?: { email?: string; phone?: string };
 }
 
 /** `captureError` seçenekleri: olay seçeneklerine ek olarak köken ve ölümcüllük. */

@@ -18,7 +18,7 @@ apply plugin: "org.jetbrains.kotlin.android"
 
 def rootExt = { String name, fallback -> rootProject.ext.has(name) ? rootProject.ext.get(name) : fallback }
 def standalone = project == rootProject
-def feralinCoreVersion = "0.1.0"
+def feralinCoreVersion = "0.2.0"
 
 // Maven Central yayını BLOCKED_EXTERNAL: çekirdek, npm paketiyle gelen yerel depodan çözülür. Çözümlemeyi uygulama modülü
 // yaptığı için depo tüm projelere eklenir; kapsam yalnız com.feralin grubudur.

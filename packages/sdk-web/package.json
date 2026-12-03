@@ -1,6 +1,6 @@
 {
   "name": "@feralin/web",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "Feralin Web SDK — UTP v1 istemcisi (page_view, track, identify, consent, offline kuyruk, idempotent batch)",
   "license": "MIT",
   "type": "module",
@@ -27,7 +27,13 @@
     "./vitals": { "types": "./dist/vitals.d.ts", "import": "./dist/feralin-vitals.mjs", "default": "./dist/feralin-vitals.mjs" },
     "./vitals/snippet": "./dist/feralin-vitals.iife.js",
     "./smart": { "types": "./dist/smart.d.ts", "import": "./dist/feralin-smart.mjs", "default": "./dist/feralin-smart.mjs" },
-    "./smart/snippet": "./dist/feralin-smart.iife.js"
+    "./smart/snippet": "./dist/feralin-smart.iife.js",
+    "./user-data": { "types": "./dist/userdata.d.ts", "import": "./dist/feralin-userdata.mjs", "default": "./dist/feralin-userdata.mjs" },
+    "./user-data/snippet": "./dist/feralin-userdata.iife.js",
+    "./pixels": { "types": "./dist/pixels.d.ts", "import": "./dist/feralin-pixels.mjs", "default": "./dist/feralin-pixels.mjs" },
+    "./pixels/snippet": "./dist/feralin-pixels.iife.js",
+    "./tags": { "types": "./dist/tags.d.ts", "import": "./dist/feralin-tags.mjs", "default": "./dist/feralin-tags.mjs" },
+    "./tags/snippet": "./dist/feralin-tags.iife.js"
   },
   "files": [
     "dist",

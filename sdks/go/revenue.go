@@ -60,6 +60,8 @@ type Revenue struct {
 	SessionID   string
 	OccurredAt  time.Time
 	Context     *Context
+	// UserData Event.UserData ile aynıdır.
+	UserData UserData
 }
 
 // revenueReservedKeys istemcinin beyan edemeyeceği alanlardır; çağıranın özelliklerinden düşürülür, sunucu da düşürür.
@@ -145,5 +147,6 @@ func (c *Client) TrackRevenue(ctx context.Context, r Revenue) (*UtpEvent, error)
 		SessionID:   r.SessionID,
 		OccurredAt:  r.OccurredAt,
 		Context:     r.Context,
+		UserData:    r.UserData,
 	})
 }

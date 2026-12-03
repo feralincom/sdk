@@ -64,6 +64,16 @@ Kurallar `sdks/dotnet` README'sindekiyle aynıdır: kişisel veriye benzeyen öz
 
 Geçersiz anahtar veya adres `builder.Build()` sırasında `ArgumentException` fırlatır, uygulama çalışırken düşürmez. Yalnız public `pk_` anahtarı kabul edilir.
 
+## Push belirteci ve push açılışı
+
+```csharp
+if (FeralinPushExtensions.IsUninstallCheck(data)) return;                          // Feralin'in sessiz denetim bildirimi: yok sayın
+feralin.SetPushToken(token, new TrackOptions { AnonymousId = kurulumKimligi });    // fr_push_token
+feralin.TrackPushOpen(data);                                                       // fr_push_open: yalnız utm_* ve fr_push_id taşınır
+```
+
+Belirteci uygulama verir: Android'de FCM kayıt belirteci, iOS'ta APNs belirtecinin onaltılı yazımı. Olayın `platform` değeri `dotnet` olduğu için toplayıcı bugün bu belirteci saklamaz; push açılışı sayılır. Cihazda denenmedi.
+
 ## İzin
 
 - `options.Consent` verilmezse `analytics=false` kabul edilir; `Track` olay üretmez, `null` döner.

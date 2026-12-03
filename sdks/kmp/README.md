@@ -6,7 +6,7 @@
 
 | Hedef | Derleme | Birim testi | Gerçek `services/collect` |
 |---|---|---|---|
-| JVM (`jvmMain`, CIO) | Geçti | `jvmTest` 46 test, 0 kaldı | `run.mjs kmp`: 202, outbox, izinsiz red, 401, idempotency geçti |
+| JVM (`jvmMain`, CIO) | Geçti | `jvmTest` 71 test, 0 kaldı | `run.mjs kmp`: 202, outbox, izinsiz red, 401, idempotency geçti |
 | Android (`androidMain`, OkHttp) | Geçti | `testDebugUnitTest` 34 test, 0 kaldı; ortak testler ana makine JVM'inde, sahte taşımayla | `scripts/e2e-emulator.mjs`: yerel Maven'dan boş Android projesine kurulum, release APK (R8), API 36 emülatörde 202, ağ kesikken kuyruk, geri gönderim, outbox ve ClickHouse satırı. Emülatördür; gerçek cihaz `NOT_RUN` |
 | iOS (`iosMain`, Darwin) | **`NOT_RUN`: Kotlin/Native iOS macOS ister, derlenmedi** | `NOT_RUN` | `NOT_RUN` |
 | Maven Central | `BLOCKED_EXTERNAL`: `com.feralin` namespace ve imza anahtarı yok; yayın yapılmadı | | |
@@ -55,6 +55,24 @@ Varsayılan izin hepsi kapalıdır. Karar uygulamanındır; `FeralinConfig.conse
 - 401 ve 403 kuyruğu atar, uygulama düşmez. Ağ hatası, 5xx ve 429 kuyrukta tutar, aynı `Idempotency-Key` ile 1 sn → 30 sn geri çekilmeyle yeniden dener.
 
 Anahtar loglanmaz, `toString` ve `status` içinde yoktur. PII toplanmaz, parmak izi yok, `verified` gönderilmez. SDK iOS'ta ATT penceresi göstermez, Android'de reklam kimliği okumaz.
+
+### E-posta ve telefon özeti (reklam ağı eşleşmesi)
+
+```kotlin
+client.identify("kullanici_42", UserData(email = girisEpostasi, phone = "+905551112233"))
+```
+
+Değer cihazda normalize edilir, SHA-256 ile özetlenir ve atılır: kuyruğa, diske, loga ve ağa düz değer yazılmaz. Özet yalnız reklam ölçümü izni açıkken üretilir ve `fr_` sistem olayları dışındaki olaylara `fr_user_data` olarak eklenir. İzin yoksa ya da çocuk kipi açıksa hiçbir şey üretilmez; izin sonradan verilirse çağrıyı yineleyin. Kullanıcı değişince, izin geri çekilince ve çıkışta özet silinir. Telefonu ülke koduyla (`+90…`) verin. Toplayıcı özeti olay deposuna yazmaz; yalnız panelde açık bir reklam ağı dönüşüm hedefi varsa kullanır. Kurallar Web ve Node SDK ile aynıdır. Cihazda denenmedi.
+
+### Push belirteci ve push açılışı
+
+```kotlin
+if (isUninstallCheck(data)) return                     // Feralin'in sessiz denetim bildirimi: yok sayın
+client.setPushToken(token, anonymousId = kurulumKimligi) // fr_push_token: FCM belirteci ya da onaltılı APNs belirteci
+client.trackPushOpen(data)                             // fr_push_open: yalnız utm_* ve fr_push_id taşınır
+```
+
+Sunucu belirteci kurulum kimliğiyle eşler: `anonymousId` verilmezse saklamaz. Çocuklara yönelik uygulamada `FeralinConfig(childDirected = true)` verin.
 
 ## Desteklenmeyenler
 

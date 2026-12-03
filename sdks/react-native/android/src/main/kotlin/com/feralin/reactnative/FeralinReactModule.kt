@@ -61,6 +61,14 @@ internal class FeralinReactModule(private val context: ReactApplicationContext) 
     fun identify(userId: String) = quiet { Feralin.identify(userId) }
 
     @ReactMethod
+    fun identifyWithUserData(userId: String, userData: ReadableMap) = quiet {
+        Feralin.identify(userId, BridgeMapping.userDataFrom(userData.toHashMap()))
+    }
+
+    @ReactMethod
+    fun confirmAdvertisingConsent() = quiet { Feralin.confirmAdvertisingConsent() }
+
+    @ReactMethod
     fun reset() = quiet { Feralin.reset() }
 
     @ReactMethod
@@ -90,6 +98,24 @@ internal class FeralinReactModule(private val context: ReactApplicationContext) 
         } catch (t: Throwable) {
             Log.w(NAME, "kısa link hatası: ${t.javaClass.simpleName}")
             promise.resolve(null)
+        }
+    }
+
+    @ReactMethod
+    fun setPushToken(token: String, promise: Promise) = guarded(promise, null) { Feralin.setPushToken(token) }
+
+    @ReactMethod
+    fun trackPushOpen(data: ReadableMap, promise: Promise) = guarded(promise, null) {
+        Feralin.trackPushOpen(BridgeMapping.pushDataFrom(data.toHashMap()))
+    }
+
+    @ReactMethod
+    fun resolveTrackedLink(url: String, promise: Promise) {
+        try {
+            Feralin.resolveTrackedLink(url) { resolved -> promise.resolve(resolved) }
+        } catch (t: Throwable) {
+            Log.w(NAME, "link çözme hatası: ${t.javaClass.simpleName}")
+            promise.resolve(url)
         }
     }
 

@@ -9,6 +9,7 @@ import com.feralin.android.FlushResult
 import com.feralin.android.SdkWrapper
 import com.feralin.android.ShortLinkOpen
 import com.feralin.android.SigningKey
+import com.feralin.android.UserData
 
 /**
  * JS ile çekirdek arasındaki dönüşüm. React Native türlerini kullanmaz, saf JVM'de sınanır. Köprüden gelen sayılar
@@ -40,6 +41,10 @@ internal object BridgeMapping {
             // Meta Install Referrer: Facebook App ID; biçimi çekirdek denetler (5-20 rakam), boşsa okuma yapılmaz.
             metaAppId = (map["metaAppId"] as? String)?.trim()?.takeIf { it.isNotEmpty() },
             signingKey = signingKey,
+            childDirected = map["childDirected"] as? Boolean ?: defaults.childDirected,
+            // Aralığı çekirdek denetler (1-3650); JS katmanı geçersiz değeri zaten reddeder.
+            consentMaxAgeDays = longOf(map["consentMaxAgeDays"])?.toInt(),
+            collectAdvertisingId = map["collectAdvertisingId"] as? Boolean ?: defaults.collectAdvertisingId,
             wrapper = SdkWrapper(
                 name = map["wrapperName"] as? String ?: "@feralin/react-native",
                 version = map["wrapperVersion"] as? String ?: "0.0.0-dev",
@@ -55,6 +60,9 @@ internal object BridgeMapping {
         val secret = map["secret"] as? String ?: return null
         return SigningKey(id, secret)
     }
+
+    /** Düz değer yalnız çekirdeğe geçer; burada tutulmaz ve loglanmaz. */
+    fun userDataFrom(map: Map<String, Any?>?): UserData = UserData(email = map?.get("email") as? String, phone = map?.get("phone") as? String)
 
     /** `analytics` yoksa izin bilinmiyor sayılır; varsayılan olarak verilmiş kabul edilmez. */
     fun consentFrom(value: Any?): Consent? {
@@ -99,12 +107,18 @@ internal object BridgeMapping {
         "path" to link.path,
     )
 
+    /** Bildirim verisi: çekirdek yalnız dizgi değerleri okur (kapalı anahtar listesi çekirdektedir); öteki türler atılır. */
+    fun pushDataFrom(map: Map<String, Any?>?): Map<String, String> = buildMap {
+        map?.forEach { (key, value) -> if (value is String) put(key, value) }
+    }
+
     fun statusToMap(status: FeralinStatus): Map<String, Any?> = mapOf(
         "initialized" to status.initialized,
         "sdk" to status.sdk,
         "version" to status.version,
         "queued" to status.queued,
         "consent" to status.consent?.let(::consentToMap),
+        "advertisingConsentExpired" to status.advertisingConsentExpired,
         "anonymousId" to status.anonymousId,
         "sessionId" to status.sessionId,
         "userId" to status.userId,

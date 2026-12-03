@@ -57,6 +57,7 @@ process.once("SIGTERM", () => void feralin.close());
 | İzin | Varsayılan `analytics=false`. İzin yoksa `track` `null` döner, olay üretilmez, istek yapılmaz |
 | Açık ret | `setConsent({ analytics: false })` veya `optOut()` kuyruğu siler, olay bazlı izin de geçersiz olur |
 | `fr_click` | Yalnız `advertising === true` iken gönderilir, aksi halde çıkarılır |
+| E-posta/telefon | `track(ad, özellikler, { userId, consent, userData: { email, phone } })`: değer bu süreçte normalize edilip SHA-256 ile özetlenir (`em`, gmail için `em_google`, E.164 `ph`, `+`suz `ph_digits`; Web SDK `@feralin/web/user-data` ile aynı kural). Olaya yalnız özet (`fr_user_data`) girer ve yalnız `advertising === true` iken; düz değer olaya, kuyruğa, diske ve Feralin'e gitmez. Telefon ülke koduyla (`+90…`) verilmelidir. `fr_` sistem olaylarına eklenmez; çağıranın aynı adla verdiği değer düşer. Reklam ağı dönüşümü kullanıcı kimliği e-posta biçiminde olmasa da eşleşir (saas-api 0239) |
 | Anahtar | Yalnız `x-feralin-project-key` başlığında. `sk_` kurucuda reddedilir. Log ve durum çıktısında yoktur |
 | Idempotency | Sıralı tüm `event_id` değerlerinin FNV-1a 64 özeti + sayı; Web, .NET, Android ile aynı |
 | Yeniden deneme | `202` ve kalıcı `4xx` kuyruktan siler. `429`, `5xx`, ağ hatası aynı içerik ve anahtarla denenir. Üstel 1 sn ile 30 sn, yarım jitter, `Retry-After` uyumlu |

@@ -89,6 +89,8 @@ function writeForwarders() {
     "Containers/Ticker.h",
     "Engine/DeveloperSettings.h",
     "HAL/PlatformTime.h",
+    "HAL/PlatformMisc.h",
+    "HAL/PlatformProperties.h",
     "Interfaces/IHttpRequest.h",
     "Interfaces/IHttpResponse.h",
     "Misc/DateTime.h",

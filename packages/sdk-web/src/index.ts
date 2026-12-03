@@ -2,8 +2,9 @@
 // İlkeler: consent yoksa olay üretilmez, gönderilmez ve kimlik depoya yazılmaz; at-least-once gönderim + idempotent
 // event_id; URL'lerin sorgu dizgisi gönderilmez; parmak izi çıkarılmaz.
 import { ulid } from "./ulid";
-import { EventQueue, defaultStorage } from "./queue";
+import { EventQueue, defaultStorage, stripProperties } from "./queue";
 import { cleanPage, cleanReferrer, referrerDetail } from "./url";
+import { AD_CLICK_KEYS, AD_CLICK_STORE_KEY, adClickIds } from "./adclick";
 import type { Consent, FeralinOptions, FlushResult, RejectedEvent, UtpEvent } from "./types";
 import { GROUP_EVENT_NAME, USER_PROPERTIES_EVENT_NAME, acceptsGlobalProperties, mergeGlobalProperties, sanitizeProfileProperties, validGroupId } from "./profile";
 import type { ProfileDrop, ProfileValue } from "./profile";
@@ -15,6 +16,18 @@ const SDK_VERSION: string = typeof __SDK_VERSION__ === "string" ? __SDK_VERSION_
 export type { Consent, FeralinOptions, FlushResult, UtpEvent };
 export { GROUP_EVENT_NAME, USER_PROPERTIES_EVENT_NAME, isPIILikeKey, sanitizeProfileProperties } from "./profile";
 export type { ProfileDrop, ProfileValue } from "./profile";
+export { AD_CLICK_KEYS } from "./adclick";
+
+/** E-posta/telefon özetinin olay özelliği (saas-api 0239); değer yalnız `setUserData` ile gelen SHA-256 özetleridir. */
+export const USER_DATA_PROPERTY = "fr_user_data";
+/** Reklam ağı eşleşmesi için cihazda üretilmiş SHA-256 özetleri (küçük harfli onaltılı); kurallar `@feralin/web/user-data` modülündedir. */
+export type HashedUserData = { em?: string; em_google?: string; ph?: string; ph_digits?: string };
+
+/**
+ * Dinleyici (piksel modülü gibi eklentiler): kuyruğa giren her olayda `(olay, izin)`, her izin değişikliğinde `(null, izin)` ile çağrılır.
+ * Olay nesnesi e-posta/telefon özeti taşımaz. Dinleyici kendi hatasını yakalamalıdır.
+ */
+export type FeralinListener = (e: UtpEvent | null, consent: Consent) => void;
 
 function nowIso() { return new Date().toISOString(); }
 
@@ -179,6 +192,9 @@ export class Feralin {
   private globals = new Map<string, ProfileValue>();
   /** Görünür süresi ölçülen son sayfa görüntülemesi; yalnız bellekte tutulur, izin geri çekilince ve `reset` ile silinir. */
   private measured?: MeasuredPage;
+  /** `setUserData` ile verilen e-posta/telefon özetleri (yalnız SHA-256); bellekte tutulur, depoya yazılmaz. */
+  private userData: HashedUserData | null = null;
+  private listeners: FeralinListener[] = [];
 
   constructor(options: FeralinOptions) {
     if (!options?.projectKey || !options?.collectUrl) throw new Error("feralin: projectKey ve collectUrl zorunlu");
@@ -199,6 +215,8 @@ export class Feralin {
     // oturum yalnız bellektedir; depodaki değer okunmaz ve yazılmaz.
     this.sessionId = (this.consent.analytics ? this.readSession() : null) ?? ulid();
     if (this.consent.analytics) this.syncSession();
+    // İzin bildirilmediyse saklanan reklam eşleştirme kimliklerine dokunulmaz (izin az sonra gelebilir); bildirildiyse izne eşitlenir.
+    if (this.consentKnown) this.syncAdClicks();
     if (this.opts.flushIntervalMs > 0 && typeof setInterval !== "undefined") {
       this.timer = setInterval(() => { this.backgroundFlush(); }, this.opts.flushIntervalMs);
       // Node'da süreç çıkışını engellemesin
@@ -294,6 +312,27 @@ export class Feralin {
       else this.storage.remove(SESSION_KEY);
     } catch { /* kota veya engelli depolama */ }
   }
+  /** Reklam ağı eşleştirme kimlikleri yalnız analitik ve reklam izni birlikte varken ve seçenek kapatılmadıysa işlenir. */
+  private adClicksAllowed() { return this.consent.analytics && this.consent.advertising === true && this.opts.adClickIds !== false; }
+  /** O anki adres ve çerezlerden kimlikleri okur, adresten geleni saklar. Yalnız `adClicksAllowed` ve pencere varken çağrılır. */
+  private readAdClicks() { return adClickIds(location.href, document.cookie || "", this.storage); }
+  /**
+   * Reklam ağı eşleştirme kimliklerini izne eşitler. İzin varsa adres çubuğundaki tıklama kimliği depoya alınır: o sayfada hiç olay
+   * üretilmese de sonraki sayfadaki dönüşüme ulaşır. İzin yoksa saklanan değerler ve gönderilmemiş olaylardaki kopyaları silinir.
+   */
+  private syncAdClicks() {
+    if (this.adClicksAllowed()) {
+      if (hasWindow()) this.readAdClicks();
+      return;
+    }
+    // İzin yok ya da site `adClickIds: false` seçti: saklanan değer tarayıcıda da kalmaz.
+    try { this.storage.remove(AD_CLICK_STORE_KEY); } catch { /* engelli depolama */ }
+    if (this.consent.analytics && this.consent.advertising === true) return;
+    // Reklam izni yok: tıklama kimlikleri ve e-posta/telefon özeti gönderilmemiş olaylardan da silinir.
+    const keys = AD_CLICK_KEYS.concat(USER_DATA_PROPERTY);
+    this.queue.strip(keys);
+    if (this.pinned) stripProperties(this.pinned, keys);
+  }
   /** Olaydan önce çağrılır: başka sekmede süren ya da süresi dolan oturumu depodan okur, gerekirse yenisini başlatır. */
   private touchSession() {
     this.sessionId = this.readSession() ?? (Date.now() - this.lastActivityMs < SESSION_IDLE_MS ? this.sessionId : ulid());
@@ -324,13 +363,38 @@ export class Feralin {
     // İzin yeni geldiyse başka sekmede süren oturuma katılınır; yoksa bu örneğin oturumu depoya yazılır.
     if (c.analytics) this.sessionId = this.readSession() ?? this.sessionId;
     this.syncSession();
+    this.syncAdClicks();
     this.log("consent", c);
+    for (const l of this.listeners) l(null, c);
     this.trackAutoPage();
   }
 
+  /** Kullanıcı kimliği. Kimlik değişirse önceki kullanıcının e-posta/telefon özeti silinir. */
   identify(userId: string) {
     if (!userId || userId.length > 128) return;
+    if (userId !== this.userId) this.userData = null;
     this.userId = userId;
+  }
+
+  /**
+   * Reklam ağı eşleşmesi için e-posta/telefon ÖZETLERİ (düz değer değil). Normalde doğrudan çağrılmaz: `@feralin/web/user-data`
+   * modülünün `identify(client, userId, { email, phone })` işlevi değeri cihazda normalize edip özetler ve buraya verir. Yalnız
+   * 64 karakter küçük harfli onaltılı değer kabul edilir (düz e-posta yanlışlıkla verilirse düşer). Özet olaylara yalnız
+   * `consent.advertising === true` iken eklenir; `null` siler.
+   */
+  setUserData(data?: HashedUserData | null) {
+    const values = data ? Object.values(data) : [];
+    // Tek bir özet dışı değer bütün girdiyi düşürür: düz e-posta/telefon hiçbir koşulda gönderilmez.
+    this.userData = values.length && values.every((v) => /^[0-9a-f]{64}$/.test(v as string)) ? { ...data } : null;
+  }
+
+  /**
+   * Dinleyici ekler (piksel modülü gibi eklentiler için): bundan sonra kuyruğa giren her olay ve her izin değişikliği. Bağlanmadan önce
+   * üretilmiş olaylar verilmez (çekirdek bütçesi; piksel modülü kendi sayfa görüntülemesini üretir). Dönen işlev dinleyiciyi kaldırır.
+   */
+  subscribe(listener: FeralinListener): () => void {
+    this.listeners.push(listener);
+    return () => { this.listeners = this.listeners.filter((l) => l !== listener); };
   }
 
   /**
@@ -377,11 +441,14 @@ export class Feralin {
   reset() {
     if (this.destroyed) return;
     this.userId = undefined;
+    this.userData = null;
     this.globals.clear();
     this.renewIdentity();
     this.syncAnonymousId();
     this.syncSession();
     this.clearQueue();
+    // Saklanan tıklama kimliği yeni kimliği eskisine bağlamasın; adres çubuğunda duran değer izin sürdükçe yeniden okunur.
+    try { this.storage.remove(AD_CLICK_STORE_KEY); } catch { /* engelli depolama */ }
   }
 
   optOut() { this.setConsent({ analytics: false }); }
@@ -439,13 +506,17 @@ export class Feralin {
       }
       props = merged;
     }
-    // Tıklama kimliği reklam amaçlıdır: yalnız açık reklam izniyle gider.
-    if (props && this.consent.advertising !== true) delete props.fr_click;
+    // Tıklama kimliği ve reklam ağı eşleştirme kimlikleri reklam amaçlıdır: yalnız açık reklam izniyle gider.
+    if (props && this.consent.advertising !== true) for (const key of ["fr_click", ...AD_CLICK_KEYS]) delete props[key];
+    // E-posta/telefon özeti yalnız SDK'nın kendi hesabıdır: çağıranın aynı adla verdiği değer düşer.
+    if (props) delete props[USER_DATA_PROPERTY];
     if (measured) {
       if (measured.context) e.context = { ...measured.context };
     } else if (hasWindow()) {
       const page = cleanPage(location.href);
       props = withUtm(props, page.utm);
+      // Reklam ağı eşleştirme kimlikleri (değer): yalnız reklam izniyle; kapalı gövdeli `fr_` sistem olaylarına eklenmez.
+      if (this.adClicksAllowed() && acceptsGlobalProperties(eventName)) props = withUtm(props, this.readAdClicks());
       const rawReferrer = this.referrerOverride ?? document.referrer;
       e.context = {
         ...(page.url ? { page_url: page.url.slice(0, 2048) } : {}),
@@ -462,8 +533,12 @@ export class Feralin {
     const installCode = this.pendingInstallCode;
     if (installCode) props = { ...(props ?? {}), [INSTALL_CODE_PROPERTY]: installCode };
     if (props && Object.keys(props).length) e.properties = props;
-    this.queue.push(e);
+    // E-posta/telefon özeti yalnız reklam izniyle ve şemanın 100 özellik sınırı içinde kalırsa, yalnız kuyruktaki kopyaya eklenir
+    // (`fr_` sistem olaylarına eklenmez). Dinleyiciye ve dönüş değerine özetsiz olay gider: özet yalnız Feralin'e gider.
+    const ud = this.userData && this.consent.advertising === true && acceptsGlobalProperties(eventName) && Object.keys(props ?? {}).length < MAX_PROPERTIES ? this.userData : null;
+    this.queue.push(ud ? { ...e, properties: { ...e.properties, [USER_DATA_PROPERTY]: { ...ud } } } : e);
     if (installCode) this.pendingInstallCode = null;
+    for (const l of this.listeners) l(e, e.consent);
     if (this.queue.size >= this.opts.batchSize) this.backgroundFlush();
     return e;
   }
@@ -534,6 +609,7 @@ export class Feralin {
    */
   destroy() {
     this.destroyed = true;
+    this.listeners = [];
     if (this.timer) clearInterval(this.timer);
     this.timer = undefined;
     this.unbindPageEvents?.();
@@ -553,6 +629,7 @@ export function track(name: string, props?: Record<string, unknown>) { return si
 export function trackRevenue(input: RevenueInput) { return singleton?.trackRevenue(input) ?? null; }
 export function page(props?: Record<string, unknown>) { return singleton?.page(props) ?? null; }
 export function identify(userId: string) { singleton?.identify(userId); }
+
 export function group(groupId: string, traits?: Record<string, unknown>) { return singleton?.group(groupId, traits) ?? null; }
 export function setUserProperties(properties: Record<string, unknown>) { return singleton?.setUserProperties(properties) ?? null; }
 export function setGlobalProperties(properties: Record<string, unknown>) { singleton?.setGlobalProperties(properties); }

@@ -10,7 +10,7 @@
 |---|---|
 | Dil | Python |
 | Paket | `feralin` |
-| Sürüm | 0.1.0 |
+| Sürüm | 0.2.0 |
 | Yaşam döngüsü | REGISTRY_VERIFIED |
 | Kaynak dizin | `sdks/python` |
 | Registry | PyPI: **PUBLISHED** (sonraki adım: PyPI hesabı ve 2FA; ilk yayın pypi- önekli API anahtarıyla (twine, TWINE_PASSWORD) ya da pending trusted publisher; adlar feralin, feralin-django, feralin-fastapi boş (rezervasyon yok, ilk yayında alınır)) |
@@ -62,6 +62,12 @@ client.clear_global_properties()
 ```
 
 ```python
+from feralin import UserData
+
+client.track("sign_up", user_id="user_42", user_data=UserData(email=email, phone="+905551112233"))
+```
+
+```python
 client = Client("pk_live_…", "https://collect.example.com", app_version="2.4.0", error_sample_rate=1.0)
 try:
     charge()
@@ -73,10 +79,10 @@ except Exception as exc:
 
 | Yetenek | Durum |
 |---|---|
-| event | SUPPORTED (yayınsız) |
+| event | SUPPORTED |
 | batch | PARTIAL (bellek içi kuyruk, kalıcı değil) |
-| consent | SUPPORTED (yayınsız; istemci düzeyinde) |
-| identity | SUPPORTED (yayınsız; identify çağrı başına ve varsayılan, group → fr_group, set_user_properties → fr_user_properties, set_global_properties/clear_global_properties; istemcide anahtar, değer ve kişisel veri süzgeci; toplayıcı yalnız projenin izin listesindeki anahtarları saklar ve ClickHouse kimlik projeksiyonuna yazar; birim testli ve gerçek collect e2e ile sınandı) |
+| consent | SUPPORTED (istemci düzeyinde) |
+| identity | SUPPORTED (identify çağrı başına ve varsayılan, açık izinli e-posta/telefon özeti (fr_user_data; yalnız reklam ölçümü izniyle, düz değer kuyruğa girmez; Web ve Node ile ortak vektörler) feralin 0.2.0 sürümünde, yayında ve yalnız birim testli, group → fr_group, set_user_properties → fr_user_properties, set_global_properties/clear_global_properties; istemcide anahtar, değer ve kişisel veri süzgeci; toplayıcı yalnız projenin izin listesindeki anahtarları saklar ve ClickHouse kimlik projeksiyonuna yazar; birim testli ve gerçek collect e2e ile sınandı) |
 | attribution | N/A |
 | deeplink | N/A |
 | revenue | PARTIAL (trackRevenue → feralin_purchase istemci beyanı; verified yalnız sunucuda, makbuz doğrulayıcı BLOCKED_EXTERNAL) |
@@ -90,8 +96,8 @@ except Exception as exc:
 |---|---|---|
 | source | PASS |  |
 | build | PASS |  |
-| test | PASS |  |
-| registry | PASS | PyPI'de yayımlandı: feralin==0.1.0 (19 Kasım 2026, git f519d767, twine; wheel ve sdist). Geri okuma: pypi.org JSON API iki dosyanın sha256 özeti yerel paketle aynı. Registry'den temiz kurulum: boş venv'e pip install feralin==0.1.0 feralin-django==0.1.0 feralin-fastapi==0.1.0 ve import feralin (Windows, Python 3.13); olay alındısı registry paketiyle koşulmadı. |
+| test | PASS | 3 Aralık 2026: unittest 54 test, 0 hata (Python 3.13, Windows); ortak e-posta/telefon vektörleri dahil. |
+| registry | PASS | PyPI'de yayımlandı: feralin==0.2.0 (3 Aralık 2026, git cf814229, twine; wheel ve sdist; önceki 0.1.0 19 Kasım 2026). Geri okuma: pypi.org JSON API iki dosyanın sha256 özeti yerel paketle aynı. Registry paketiyle uçtan uca (FERALIN_E2E_FROM_REGISTRY=1, boş venv, yalnız pypi.org; Windows, Python 3.13): gerçek toplayıcı, 4 olay ClickHouse'ta tam bir kez, yanlış anahtar 401. |
 | clean_install | PASS | Wheel temiz sanal ortama --no-index ile kuruldu. |
 | event_receipt | PASS | scripts/sdk-e2e/run.mjs python: 202, outbox, izinsiz red, 401, idempotency. |
 | documentation | PASS | docs/sdk/python.md: kurulum ve kullanım kod blokları README'den, yetenek ve zincir durumu yetenek dosyasından üretilir (scripts/sdk-dry-run/docs.mjs); registry yayını ve Super Admin kanıtı ayrı halkadır. |

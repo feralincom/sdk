@@ -3,9 +3,9 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use feralin::{
-    is_pii_like_key, revenue_properties, Client, Config, Consent, Error, ErrorOrigin, ErrorReport, Identity, PurchaseType, ReceiptProvider,
-    Response, Revenue, Transport, TransportError, ERROR_EVENT_NAME, GROUP_EVENT_NAME, MAX_AMOUNT_MINOR, REVENUE_EVENT_NAME,
-    USER_PROPERTIES_EVENT_NAME,
+    hash_user_data, is_pii_like_key, revenue_properties, Client, Config, Consent, Error, ErrorOrigin, ErrorReport, Event, Identity,
+    PurchaseType, ReceiptProvider, Response, Revenue, Transport, TransportError, UserData, ERROR_EVENT_NAME, GROUP_EVENT_NAME,
+    MAX_AMOUNT_MINOR, REVENUE_EVENT_NAME, USER_PROPERTIES_EVENT_NAME,
 };
 use serde_json::{json, Map, Value};
 
@@ -278,4 +278,74 @@ fn capture_error_requires_consent_and_sampling() {
     assert_eq!(sampled.queued(), 0);
     sampled.close(Duration::from_millis(10));
     assert!(matches!(sampled.capture_error(&PaymentFailed("x".to_string())), Err(Error::ClientClosed)));
+}
+
+// ---------------------------------------------------------------- e-posta/telefon özeti (`fr_user_data`)
+
+fn advertising(collector: &Arc<FakeCollector>) -> Client {
+    Client::new(config(collector).consent(Consent { advertising: true, ..analytics() })).unwrap()
+}
+
+#[test]
+fn user_data_sends_only_digest() {
+    let collector = Arc::new(FakeCollector::default());
+    let client = advertising(&collector);
+    let data = UserData::new().email("Ayse@Example.com").phone("+90 555 111 22 33");
+    let tracked = client.track(Event::new("sign_up").property("plan", "pro").user_data(data)).unwrap().unwrap();
+    client.track_revenue(Revenue::new("t1", 4999, "TRY").user_data(UserData::new().email("ayse@example.com"))).unwrap();
+    client.flush().unwrap();
+
+    let body = collector.request(0);
+    let want = hash_user_data(&UserData::new().email("ayse@example.com").phone("+905551112233")).unwrap();
+    assert_eq!(want.keys().collect::<Vec<_>>(), ["em", "ph", "ph_digits"]);
+    assert_eq!(body["events"][0]["properties"], json!({ "plan": "pro", "fr_user_data": want }));
+    assert_eq!(body["events"][1]["event_name"], REVENUE_EVENT_NAME);
+    assert_eq!(body["events"][1]["properties"]["fr_user_data"], json!({ "em": want["em"] }));
+    let dump = format!("{body} {tracked:?} {:?}", client.status()).to_lowercase();
+    for plain in ["ayse@", "555 111", "+905551112233"] {
+        assert!(!dump.contains(plain), "düz değer sızdı: {plain}");
+    }
+}
+
+#[test]
+fn user_data_needs_advertising_consent() {
+    let collector = Arc::new(FakeCollector::default());
+    let client = client(&collector);
+    let data = UserData::new().email("veli@example.com");
+    client
+        .track(
+            Event::new("sign_up")
+                .property("plan", "pro")
+                .property("fr_user_data", json!({ "em": "duz@example.com" }))
+                .user_data(data.clone()),
+        )
+        .unwrap();
+    client.track(Event::new("login").property("fr_user_data", "duz@example.com").user_data(data)).unwrap();
+    client.flush().unwrap();
+
+    let body = collector.request(0);
+    assert_eq!(body["events"][0]["properties"], json!({ "plan": "pro" }));
+    assert!(body["events"][1].get("properties").is_none(), "boş özellik gönderilmez");
+    assert!(!body.to_string().contains("example.com"));
+}
+
+#[test]
+fn user_data_caller_value_system_event_and_limit() {
+    let collector = Arc::new(FakeCollector::default());
+    let client = advertising(&collector);
+    let data = UserData::new().email("x@example.com");
+    let full: Map<String, Value> = (0..100).map(|index| (format!("k{index}"), json!(index))).collect();
+    client.track(Event::new("sign_up").property("fr_user_data", json!({ "em": "duz@example.com" }))).unwrap();
+    client.track(Event::new("fr_flag_exposure").property("flag_key", "x").user_data(data.clone())).unwrap();
+    client.track(Event::new("full").properties(full.clone()).user_data(data.clone())).unwrap();
+    client.track(Event::new("only_digest").user_data(data.clone())).unwrap();
+    client.track(Event::new("invalid").user_data(UserData::new().email("gecersiz").phone("0555 111 22 33"))).unwrap();
+    client.flush().unwrap();
+
+    let events = collector.request(0)["events"].clone();
+    assert!(events[0].get("properties").is_none());
+    assert_eq!(events[1]["properties"], json!({ "flag_key": "x" }));
+    assert_eq!(events[2]["properties"], Value::Object(full));
+    assert_eq!(events[3]["properties"], json!({ "fr_user_data": hash_user_data(&data).unwrap() }));
+    assert!(events[4].get("properties").is_none());
 }

@@ -2,7 +2,7 @@
 
 Godot 4 addon'u: UTP v1 olayları, izin öncelikli üretim, kalıcı şifreli kuyruk, idempotent batch gönderimi, gelir ve reklam geliri, oyun olayları, hata yakalama, atıf. Sözleşme Unity SDK 0.2.0 ile aynıdır.
 
-> **Durum: `INTEGRATION_TESTED` (13 Kasım 2026, Godot 4.7.2, Windows, headless).** Çekirdek testleri 83/83 ve sözleşme testleri 362/362 geçti; `node scripts/sdk-e2e/run.mjs godot` addon'u boş projeye kurup HTTPRequest ile gerçek toplayıcıya oyun olayları, gelir ve reklam geliri gönderir, kalıcı şifreli kuyruğun yeniden açılışta aynı `event_id` ile tek outbox satırı ürettiğini doğrular. Android ve iOS yerel köprüleri (`native/`) derlenmedi; dışa aktarılmış oyuncu derlemesi, Web dışa aktarımı ve 4.7 dışındaki Godot sürümleri denenmedi. Registry'de yayınlanmadı.
+> **Durum: `INTEGRATION_TESTED` (13 Kasım 2026, Godot 4.7.2, Windows, headless).** Çekirdek testleri 88/88 ve sözleşme testleri 526/526 (3 Aralık 2026) geçti; `node scripts/sdk-e2e/run.mjs godot` addon'u boş projeye kurup HTTPRequest ile gerçek toplayıcıya oyun olayları, gelir ve reklam geliri gönderir, kalıcı şifreli kuyruğun yeniden açılışta aynı `event_id` ile tek outbox satırı ürettiğini doğrular. Android ve iOS yerel köprüleri (`native/`) derlenmedi; dışa aktarılmış oyuncu derlemesi, Web dışa aktarımı ve 4.7 dışındaki Godot sürümleri denenmedi. Registry'de yayınlanmadı.
 
 ## Kurulum
 
@@ -57,6 +57,24 @@ func _ready() -> void:
 | `handle_deep_link`, `consume_deferred_deep_link` | `deep_link_opened`; Android Play Install Referrer'dan ertelenmiş yol |
 | `bind_install` | iOS AdServices token'ı + rastgele kurulum kimliği (`install_bound` sinyali) |
 
+### E-posta ve telefon özeti (reklam ağı eşleşmesi)
+
+```gdscript
+Feralin.identify("oyuncu_42", {"email": giris_epostasi, "phone": "+905551112233"})
+```
+
+Değer cihazda normalize edilir, SHA-256 ile özetlenir ve atılır: kuyruğa, diske, loga ve ağa düz değer yazılmaz. Özet yalnız reklam ölçümü izni açıkken üretilir ve `fr_` sistem olayları dışındaki olaylara `fr_user_data` olarak eklenir. İzin yoksa ya da çocuk kipi açıksa hiçbir şey üretilmez; izin sonradan verilirse çağrıyı yineleyin. Kullanıcı değişince, izin geri çekilince ve çıkışta özet silinir. Telefonu ülke koduyla (`+90…`) verin. Toplayıcı özeti olay deposuna yazmaz; yalnız panelde açık bir reklam ağı dönüşüm hedefi varsa kullanır. Kurallar Web ve Node SDK ile aynıdır. Cihazda denenmedi.
+
+### Push belirteci ve push açılışı
+
+```gdscript
+if Feralin.is_uninstall_check(data): return  # Feralin'in sessiz denetim bildirimi: yok sayın
+Feralin.set_push_token(token)                # fr_push_token: FCM belirteci ya da onaltılı APNs belirteci
+Feralin.track_push_open(data)                # fr_push_open: yalnız utm_* ve fr_push_id taşınır
+```
+
+Belirteci oyunun push eklentisi verir. Olayın `platform` değeri `godot` olduğu için toplayıcı bugün bu belirteci saklamaz; push açılışı sayılır. Çocuklara yönelik oyunda `configure` seçeneklerine `"child_directed": true` ekleyin: reklam ölçümü ve kişiselleştirme izni her zaman kapalı sayılır.
+
 ## İzin
 
 - Başlangıçta hiçbir izin yoktur; `analytics=false` iken hiçbir olay üretilmez, boş sözlük döner.
@@ -98,3 +116,17 @@ godot --headless --path sdks/godot -s tests/test_feralin_contracts.gd
 ```
 
 Çıkış kodu kalan denetim sayısıdır; ancak Godot betik derleme hatasında da 0 ile çıkabildiği için `scripts/ci-local.sh --only sdk-godot` çıktıda `SCRIPT ERROR` ve özet satırını da denetler. Sözleşme testleri `tests/vectors/sdk_vectors.json` dosyasını kullanır (Unity çekirdeğinden üretilmiştir; Unreal SDK ile aynı dosya). Ağ katmanı (`feralin.gd`, HTTPRequest) birim testinde değil, `tests/e2e_consumer.gd` ile gerçek toplayıcıya karşı sınanır (`node scripts/sdk-e2e/run.mjs godot`). Yerel köprüler: `native/README.md`.
+
+## İşletim sistemi bildirimi (reklam ağına uygulama olayı)
+
+Godot olayının `platform` değeri `godot`tur ve işletim sistemini söylemez. Addon ilk açılış olayına (`app_first_open`) `os_name`
+(`OS.get_name()` küçük harfle) ve `os_version` ekler; sunucu reklam ağına (Meta, TikTok, Snap, Pinterest) uygulama olayını yalnız
+`os_name` değeri `android` ya da `ios` olan kurulumdan gönderir. Sınırlar:
+
+- İlk açılış olayı bugün yalnız Android'de ve yerel eklenti (`FeralinAndroid`) kuruluysa üretilir. iOS ve masaüstü kurulumu işletim
+  sistemini bildirmez; o kurulumların olayı reklam ağına gitmez ("kurulum işletim sistemini bildirmedi"). Eşlediğiniz olaya kendiniz
+  ekleyebilirsiniz: `Feralin.track("purchase", {"os_name": OS.get_name().to_lower(), "os_version": OS.get_version()})` (sunucu olayın
+  kendi değerini önce okur).
+- Android'de `OS.get_version()` sürümü değil SDK düzeyini ve derleme numarasını verir; sürüm yerel eklentinin `osVersion()` yönteminden
+  (`Build.VERSION.RELEASE`) okunur. Meta ve Snap sürümü zorunlu sayar.
+- Yerel eklenti derlenmedi, cihazda ve gerçek reklam hesabıyla denenmedi.

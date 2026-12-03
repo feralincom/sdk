@@ -10,7 +10,7 @@ iOS, iPadOS, macOS, tvOS ve watchOS için UTP v1 istemcisi. `URLSession` ve `act
 | `swift build`, `swift test` | Linux x86_64 (20 Kasım 2026, Swift 6.4.2): derleme uyarısız, 149 XCTest geçti (gelir ve SKAN dahil). Darwin'e bağlı testler (TransportTests, dSYM çerçeve yakalama), StoreKit 2 köprüsü (`StoreKitCapture.swift`) ve iOS/macOS derlemesi `NOT_RUN` |
 | Gerçek `services/collect` | `node scripts/sdk-e2e/run.mjs ios-swift` Linux'ta geçti: temiz tüketici, outbox 7 satır, ClickHouse'ta 3 olay tam bir kez. Olay platformu Linux'ta `other` gider; iOS cihaz ve simülatör `NOT_RUN` |
 | Gerçek cihaz ve App Store | `BLOCKED_EXTERNAL`: Apple Developer hesabı, yayınlı uygulama, Apple Ads kampanyası |
-| SPM yayını (Git tag) | Yayında: etiket `0.3.0` (herkese açık depo <https://github.com/feralincom/sdk>, 19 Kasım 2026); temiz SPM kurulumu Linux'ta derlendi ve çalıştı. `0.4.0` (gelir, StoreKit 2, SKAN) yayın adayı: etiket gönderilince kurulabilir |
+| SPM yayını (Git tag) | Yayında: etiket `0.4.0` (herkese açık depo <https://github.com/feralincom/sdk>, 25 Kasım 2026; önceki `0.3.0`); gerçek depodan temiz SPM kurulumu Linux'ta derlendi ve çalıştı |
 
 Apple'a özgü API imzaları ve sürümleri developer.apple.com belgesinden doğrulandı; derleyiciyle doğrulanmadı. Xcode ile ilk derlemede denenecek riskler aşağıda. İlk Linux derlemesi iki gerçek hata buldu ve düzeltildi: sonlu olmayan sayı (`NaN`) özellik olarak düşmek yerine `null` gidiyordu, testlerde actor çağrıları derlenmiyordu.
 
@@ -280,7 +280,7 @@ await client.refreshSkanSchema()       // panelde şema değişince hemen uygula
 - Kuyruk şifreli değildir; `storageDirectory` verilmezse bellektedir ve süreç ölünce kaybolur. Kalıcı kuyruk ve oturum kodu yazıldı, derlenmedi ve koşmadı.
 - `page`, `screen`, OTel yok. Hata, oyun, reklam geliri ve satın alma geliri yöntemleri vardır. StoreKit 1 (`SKPaymentQueue`) otomatik yakalanmaz: `trackRevenue` ile verin.
 - İade ve hak iptali istemciden gönderilmez (sunucunun istemci olayı sözleşmesinde iade türü yok); iade sunucuya App Store Server Notifications V2 ile gelir.
-- Tel `platform` değeri iOS ve visionOS'ta `ios`, macOS, tvOS, watchOS'ta `other`: UTP şemasında ayrı değer yok.
+- Tel `platform` değeri iOS ve visionOS'ta `ios`, macOS, tvOS, watchOS'ta `other`: UTP şemasında ayrı değer yok. Cordova ve Capacitor sarmalayıcıları `SDKIdentity.platform` ile kendi adını (`cordova`, `capacitor`) taşır.
 - Yaşam döngüsü bildirimleri otomatik izlenmez; `willEnterForeground()` ve `didEnterBackground()` çağırmak, arka plana geçerken `flush()` çağırmak uygulamanındır.
 
 ## Kimlik yöntemleri (UTP §8.2)
@@ -335,6 +335,14 @@ try await client.trackFirstOpen(installStore: await FeralinInstallSource.current
 - Linux'ta derlenip test edilen kısım: imza, SHA-256/HMAC vektörleri, kapalı liste. `AppDistributor` ve simülatör dalı yalnız Mac'te
   derlenir; gerçek iPhone'da doğrulanmadı (`docs/MAC_GOREVLERI.md` M18).
 
+## E-posta ve telefon özeti (reklam ağı eşleşmesi)
+
+```swift
+try await client.identify("kullanici_42", userData: UserData(email: girisEpostasi, phone: "+905551112233"))
+```
+
+Değer cihazda normalize edilir, SHA-256 ile özetlenir ve atılır: kuyruğa, diske, loga ve ağa düz değer yazılmaz. Özet yalnız reklam ölçümü izni açıkken üretilir ve `fr_` sistem olayları dışındaki olaylara `fr_user_data` olarak eklenir. İzin yoksa ya da çocuk kipi açıksa hiçbir şey üretilmez; izin sonradan verilirse çağrıyı yineleyin. Kullanıcı değişince, izin geri çekilince ve çıkışta özet silinir. Telefonu ülke koduyla (`+90…`) verin. ATT reddi de izin yok sayılır. Toplayıcı özeti olay deposuna yazmaz; yalnız panelde açık bir reklam ağı dönüşüm hedefi varsa kullanır. Kurallar Web ve Node SDK ile aynıdır. Cihazda denenmedi.
+
 ## Çocuklara yönelik uygulama ve izin süresi
 
 ```swift
@@ -353,11 +361,17 @@ let client = try FeralinClient(configuration: .init(
   `setConsent(_:grantedAt:)` ile verir. Süre dolmuşsa `advertisingConsentExpired` true olur ve olaylar reklam izni kapalı gider.
 - Apple gizlilik etiketi için panelde **SDK Merkezi > Mağaza gizlilik beyanı yardımcısı** projenin ayarlarına göre veri türlerini listeler.
 
-## İşletim sistemi sürümü (reklam ağına uygulama olayı)
+## İşletim sistemi ve sürümü (reklam ağına uygulama olayı)
 
-`trackFirstOpen` Apple platformlarında ilk açılışa `os_version` ekler (`ProcessInfo.operatingSystemVersion`, ör. `17.4.1`). Cihaz kimliği
-değildir. Panelde bir Meta dönüşüm hedefi açıksa sunucu bu kurulumun olaylarını Meta'ya uygulama olayı olarak gönderirken bu değeri
-kullanır; sürümü bildirmeyen kurulumun uygulama olayı gönderilmez. Gerçek iPhone'da denenmedi.
+`trackFirstOpen` Apple platformlarında ilk açılışa `os_name` (`ios`, `macos`, `tvos`, `watchos`, `visionos`; derleme hedefinden bilinir,
+Mac Catalyst `macos`) ve `os_version` ekler (`ProcessInfo.operatingSystemVersion`, ör. `17.4.1`). Cihaz kimliği değildir. Panelde bir
+reklam ağı dönüşüm hedefi (Meta, TikTok, Snap, Pinterest) açıksa sunucu bu kurulumun olaylarını ağa uygulama olayı olarak gönderirken bu
+değerleri kullanır; Meta ve Snap sürümü zorunlu sayar, sürümü bildirmeyen kurulumun uygulama olayı o ağlara gönderilmez. `os_name`,
+`platform` alanında kendi adını taşıyan sarmalayıcılar içindir; `platform` değeri `ios` olan kurulumda işletim sistemi platformdan
+bilinir. Uygulama olayı yalnız Android ve iOS kurulumundan gider; macOS, tvOS, watchOS ve visionOS kurulumundan gitmez.
+
+`os_name` Linux'ta bildirilmez (Apple işletim sistemi değil). Apple hedeflerindeki değerler Mac'te derlenmedi ve gerçek iPhone'da
+denenmedi.
 
 ## İsteğe bağlı reklam kimliği (IDFA)
 

@@ -42,7 +42,7 @@ public final class FeralinClient implements Feralin, AutoCloseable {
     /** Olaylarda gönderilen SDK adı. */
     public static final String SDK_NAME = "feralin-java";
     /** SDK sürümü. */
-    public static final String SDK_VERSION = "0.1.0";
+    public static final String SDK_VERSION = "0.2.0";
     /** UTP v1 platform değeri. */
     public static final String PLATFORM = "java";
     /** UTP şema sürümü. */
@@ -367,6 +367,7 @@ public final class FeralinClient implements Feralin, AutoCloseable {
             props.remove(Events.ATTRIBUTION_CLICK_PROPERTY);
         }
         TrackOptions opts = options != null ? options : TrackOptions.builder().build();
+        props = withUserData(name, props, eventConsent, opts.userData());
         String uid = Events.validateIdentifier(opts.userId(), "user_id");
         if (uid == null) {
             uid = defaultUser;
@@ -437,6 +438,25 @@ public final class FeralinClient implements Feralin, AutoCloseable {
             wake.release();
         }
         return Optional.of(event);
+    }
+
+    // E-posta/telefon özeti yalnız SDK'nın kendi hesabıdır (çağıranın aynı adla verdiği değer düşer); yalnız reklam izniyle, fr_
+    // sistem olayları dışında ve şemanın özellik sınırı içinde eklenir.
+    private static Map<String, Object> withUserData(String name, Map<String, Object> props, Consent consent, UserData userData) {
+        if (props != null) {
+            props.remove(UserData.PROPERTY);
+        }
+        if (userData == null || !consent.advertising() || name.startsWith(Events.SYSTEM_EVENT_PREFIX)
+                || (props != null && props.size() >= Events.MAX_PROPERTIES)) {
+            return props;
+        }
+        Map<String, Object> hashed = userData.digest();
+        if (hashed == null) {
+            return props;
+        }
+        Map<String, Object> out = props != null ? props : new LinkedHashMap<>();
+        out.put(UserData.PROPERTY, hashed);
+        return out;
     }
 
     // Yalnız bu görünümün olayları atılır: istek başına izin geri çekilişi başka kullanıcının olayına dokunmaz.

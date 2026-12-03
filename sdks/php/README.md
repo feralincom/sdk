@@ -9,7 +9,7 @@ Sunucu tarafından `POST /v1/batch` ucuna UTP v1 olayı gönderen Composer paket
 | `php -l`, PHPUnit | Geçiyor: PHP 8.3, WSL Ubuntu (`bash scripts/sdk-e2e/php-suite.sh`; Windows'ta `scripts/ci-local.sh --only sdk-php` WSL içinde koşar) |
 | Temiz kurulum + gerçek `services/collect` (`tests/e2e-consumer.php`) | `node scripts/sdk-e2e/run.mjs php` ile geçti: 202, outbox satırı, izinsiz red, 401, idempotency |
 | PHP 8.1 ve 8.2 | `composer.json` izin verir, sınanmadı |
-| Packagist yayını | Yayında: `feralin/feralin-php:0.1.0` (19 Kasım 2026); `composer require feralin/feralin-php` |
+| Packagist yayını | Yayında: `feralin/feralin-php:0.1.0` (19 Kasım 2026); `composer require feralin/feralin-php`. Bu kaynak `0.2.0` yayın adayıdır, henüz yayımlanmadı |
 
 ## Kurulum
 
@@ -61,6 +61,18 @@ $feralin->clearGlobalProperties();
 ```
 
 Kurallar bütün SDK'larda ve toplayıcıda aynıdır: anahtar `^[a-zA-Z][a-zA-Z0-9_]{0,63}$`, çağrı başına en çok 50 özellik; değer yalnız dizge (≤256 karakter, kontrol karakteri yok, e-posta biçiminde değil), sonlu sayı ya da mantıksal. Doğrulama alanları (`verified`, `receipt` vb.) ve kişisel veriye benzeyen anahtarlar (e-posta, telefon, IP, ad soyad, adres, kimlik numarası, parola, doğum tarihi) istemcide düşer. Toplayıcı ayrıca projenin özellik izin listesini uygular: listede olmayan anahtar saklanmaz, liste boşsa olay sayılır ama hiçbir özellik saklanmaz. Olayın kendi özelliği aynı anahtardaki globali ezer; global en çok 50 anahtar tutar. `group_id` 1-128 karakterdir, `@` ve kontrol karakteri içeremez.
+
+## E-posta ve telefon özeti (reklam ağı eşleşmesi)
+
+```php
+$feralin->track('sign_up', [], [
+    'userId' => 'user_42',
+    'consent' => new Consent(analytics: true, advertising: $reklamIzni),
+    'userData' => ['email' => $eposta, 'phone' => '+905551112233'],
+]);
+```
+
+Değer bu süreçte normalize edilir, SHA-256 ile özetlenir ve atılır: kuyruğa, günlüğe ve ağa düz değer yazılmaz. Özet yalnız `advertising === true` iken üretilir ve olaya `fr_user_data` olarak eklenir (`em`, gmail için `em_google`, E.164 `ph`, `+`suz `ph_digits`). İzin yoksa, `fr_` sistem olaylarında ya da olayda 100 özellik varsa eklenmez; çağıranın verdiği `fr_user_data` özelliği düşer. `trackRevenue` da `userData` seçeneğini alır. Telefonu ülke koduyla (`+90…`) verin. Kurallar Web ve Node SDK ile aynıdır (ortak vektörler `packages/sdk-web/test/user-data-vectors.json`). Toplayıcı özeti olay deposuna yazmaz. 0.2.0 adayında; yayımlı 0.1.0'da yoktur.
 
 ## Gelir ve hata
 

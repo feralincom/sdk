@@ -215,6 +215,55 @@ void main() {
       expect(props.containsKey('utm_source'), isFalse);
     });
 
+    test('Play referrerındaki Google tıklama kimlikleri ilk açılışa eklenir', () async {
+      // Google Ads uygulama kampanyası: fr_click yok, organik görünümlü UTM olsa bile gclid kanıttır.
+      h.referrerResult = AttributionParams.parseQuery(
+        'gclid=Cj0KCQiA_abc-1&utm_source=(not%20set)&utm_medium=organic'
+        '&gbraid=0AAAAA_gb&wbraid=x&gclid=ikinci_1',
+        googleClickIds: true,
+      );
+      final sdk = await h.start(grantedAd);
+      await flushNow(sdk);
+      final event = h.sentEvents.single;
+      final props = propsOf(event);
+      expect(event['event_name'], 'app_first_open');
+      expect(props['attribution_source'], 'play_install_referrer');
+      expect(props['gclid'], 'Cj0KCQiA_abc-1');
+      expect(props['gbraid'], '0AAAAA_gb');
+      expect(props.containsKey('wbraid'), isFalse);
+      expect(props.containsKey('fr_click'), isFalse);
+    });
+
+    test('Google tıklama kimliği izin geri çekilince kuyruktan silinir', () async {
+      h.referrerResult = AttributionParams.fromMap({
+        'gclid': 'Cj0K_gizli_1',
+        'referrer_click_ts': '1762160000',
+        'install_begin_ts': '1762160100',
+      }, googleClickIds: true);
+      final sdk = await h.start(grantedAd);
+      await sdk.settle();
+      await sdk.setConsent(grantedNoAd);
+      await sdk.settle();
+      await flushNow(sdk);
+      final event = h.sentEvents.single;
+      expect(event['event_name'], 'app_first_open');
+      expect(propsOf(event)['attribution_source'], 'none');
+      expect(h.transport.requests.single.body, isNot(contains('gclid')));
+      // Install Referrer zamanları da kimlikle birlikte silinir.
+      expect(h.transport.requests.single.body, isNot(contains('referrer_click_ts')));
+      expect(h.transport.requests.single.body, isNot(contains('install_begin_ts')));
+    });
+
+    test('çıkış süren okumada yol düşer, Google tıklama kimliği korunur', () async {
+      final params = AttributionParams.parseQuery(
+        'fr_click=clk_1&fr_dl=%2Fa&gclid=Cj0K_abc',
+        googleClickIds: true,
+      ).withoutDeepLinkPath();
+      expect(params.deepLinkPath, isNull);
+      expect(params.googleClickIds, {'gclid': 'Cj0K_abc'});
+      expect(params.frClick, 'clk_1');
+    });
+
     test('referrer hatası düşürmez, kaynak none', () async {
       h.referrerError = StateError('kanal yok');
       final sdk = await h.start(grantedAd);
@@ -503,6 +552,25 @@ void main() {
       await flushNow(sdk);
       expect(h.transport.requests, isEmpty);
       expect(h.store.get('referrer_checked'), '1');
+    });
+
+    test('sonradan gelen izinde Google tıklama kimliği follow-up olayında gider', () async {
+      h.referrerResult = AttributionParams.parseQuery(
+        'gclid=Cj0K_sonra_1&utm_source=google-play&utm_medium=organic',
+        googleClickIds: true,
+      );
+      final sdk = await h.start(granted);
+      await flushNow(sdk);
+      expect(h.transport.requests.single.body, isNot(contains('Cj0K_sonra_1')));
+      h.transport.requests.clear();
+      await sdk.setConsent(grantedAd);
+      await sdk.settle();
+      await flushNow(sdk);
+      final event = h.sentEvents.single;
+      expect(event['event_name'], 'deep_link_opened');
+      expect(propsOf(event)['attribution_source'], 'play_install_referrer');
+      expect(propsOf(event)['gclid'], 'Cj0K_sonra_1');
+      expect(propsOf(event)['consent_followup'], isTrue);
     });
 
     test(

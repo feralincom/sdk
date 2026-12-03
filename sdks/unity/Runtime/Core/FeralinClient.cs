@@ -17,7 +17,7 @@ namespace Feralin.Unity
         /// <summary>Olaylardaki <c>sdk.name</c> değeri.</summary>
         public const string SdkName = "feralin-unity";
         /// <summary>Olaylardaki <c>sdk.version</c> değeri.</summary>
-        public const string SdkVersion = "0.3.0";
+        public const string SdkVersion = "0.4.0";
         /// <summary>Olaylardaki <c>platform</c> değeri.</summary>
         public const string Platform = "unity";
 
@@ -82,6 +82,7 @@ namespace Feralin.Unity
         private IInstallStoreSource _installStoreSource;
         private readonly SigningKey _signingKey;
         private readonly IEmulatorSource _emulatorSource;
+        private readonly OperatingSystemInfo _operatingSystem;
         private readonly IHuaweiReferrerSource _huaweiReferrerSource;
         private static readonly System.Text.RegularExpressions.Regex InstallCodePattern = new System.Text.RegularExpressions.Regex("^[0-9A-HJKMNP-TV-Za-hjkmnp-tv-z _-]{10,16}$", System.Text.RegularExpressions.RegexOptions.CultureInvariant);
         private string _userId;
@@ -166,13 +167,22 @@ namespace Feralin.Unity
             _projectId = string.IsNullOrWhiteSpace(options.ProjectId) ? null : options.ProjectId.Trim();
             _trackingStatus = options.TrackingStatusProvider;
             _errors = options.Errors ?? new ErrorOptions();
-            _consent = options.Consent ?? Consent.None;
+            if (options.ConsentMaxAgeDays.HasValue && (options.ConsentMaxAgeDays.Value < 1 || options.ConsentMaxAgeDays.Value > 3650))
+            {
+                throw new ArgumentException("feralin: ConsentMaxAgeDays 1-3650 olmalı", nameof(options));
+            }
+            _childDirected = options.ChildDirected;
+            _consentMaxAgeDays = options.ConsentMaxAgeDays ?? 0;
+            _advertisingIdSource = options.CollectAdvertisingId ? options.AdvertisingIdSource : null;
+            _rawConsent = options.Consent ?? Consent.None;
+            _consent = ChildSafe(_rawConsent);
             var metaAppId = options.MetaAppId?.Trim();
             _metaAppId = !string.IsNullOrEmpty(metaAppId) && MetaAppIdPattern.IsMatch(metaAppId) ? metaAppId : null;
             _metaReferrerSource = options.MetaReferrerSource;
             _installStoreSource = options.InstallStoreSource;
             _signingKey = options.SigningKey;
             _emulatorSource = options.EmulatorSource;
+            _operatingSystem = options.OperatingSystem;
             _huaweiReferrerSource = options.HuaweiReferrerSource;
             var installCode = options.InstallCode?.Trim();
             _pendingInstallCode = !string.IsNullOrEmpty(installCode) && InstallCodePattern.IsMatch(installCode) ? installCode : null;
@@ -186,7 +196,13 @@ namespace Feralin.Unity
             {
                 lock (_gate)
                 {
+                    _consent = ResolveConsentLocked(_rawConsent);
                     ApplyStoreConsentLocked(_consent.Analytics);
+                    if (_consent.Analytics && !EffectiveAdvertising(_consent))
+                    {
+                        // Önceki oturumdan kalan e-posta/telefon özeti ve tıklama kanıtı izinsiz gönderilmez.
+                        StripQueuedAttributionLocked(_consent);
+                    }
                 }
             }
             if (_consent.Analytics)
@@ -217,17 +233,86 @@ namespace Feralin.Unity
             }
             lock (_gate)
             {
+                consent = ResolveConsentLocked(consent);
                 _consent = consent;
                 _consentDecided = true;
                 ApplyStoreConsentLocked(consent.Analytics);
+                if (!consent.Analytics || !EffectiveAdvertising(consent))
+                {
+                    _userDataHashes = null;
+                }
                 if (!consent.Analytics)
                 {
                     ClearQueueLocked();
                     _anonymousId = null;
                 }
+                else if (!EffectiveAdvertising(consent))
+                {
+                    StripQueuedAttributionLocked(consent);
+                }
             }
             SyncStoredAnonymousId(consent.Analytics, false);
             OnConsentApplied();
+        }
+
+        /// <summary>
+        /// Reklam izni geri çekildiyse ya da verilmediyse bekleyen olay kanıt taşımaz (Android ve Flutter ile aynı kural): kuyruktaki ve
+        /// gönderimi bekleyen (<c>_pinned</c>) ilk açılış ve bağlantı açılışından <c>fr_click</c>, UTM ve Google tıklama kimlikleri silinir, izin
+        /// bloğu güncel karara çekilir; yalnız kanıt taşıyan follow-up olayı atılır. İlk açılış işareti yazılmış olduğu için olay silinmez.
+        /// Disk kuyruğu aynı sırayla yeniden yazılır. Şu an ağda olan istek değiştirilemez.
+        /// </summary>
+        private void StripQueuedAttributionLocked(Consent consent)
+        {
+            var block = new Dictionary<string, object>(StringComparer.Ordinal)
+            {
+                ["analytics"] = consent.Analytics,
+                ["advertising"] = false,
+                ["personalization"] = consent.Personalization,
+                ["session_replay"] = consent.SessionReplay,
+            };
+            var changed = false;
+            // Yerinde yazılır: gönderimi bekleyen liste aynı nesne kalmalı (ReleaseLocked başvuru eşitliğiyle bırakır).
+            void Rewrite(List<Queued> items)
+            {
+                if (items == null)
+                {
+                    return;
+                }
+                for (var i = items.Count - 1; i >= 0; i--)
+                {
+                    var item = items[i];
+                    var clean = AttributionParams.WithoutAttribution(item.Json, block);
+                    if (clean == null)
+                    {
+                        items.RemoveAt(i);
+                        changed = true;
+                    }
+                    else if (clean != item.Json)
+                    {
+                        items[i] = new Queued(item.Id, clean, Encoding.UTF8.GetByteCount(clean));
+                        changed = true;
+                    }
+                }
+            }
+            Rewrite(_pinned);
+            Rewrite(_queue);
+            if (_pinned != null && _pinned.Count == 0)
+            {
+                _pinned = null;
+            }
+            if (!changed || _store == null)
+            {
+                return;
+            }
+            var ordered = (_pinned ?? new List<Queued>()).Concat(_queue).ToList();
+            StoreCall(() =>
+            {
+                _store.Clear();
+                foreach (var item in ordered)
+                {
+                    _store.Add(new StoredEvent(item.Id, item.Json));
+                }
+            });
         }
 
         // Karar analitiğe izinse kalıcı kuyruk belleğe alınır; ret ise diskteki olaylar ve kimlik işaretleri silinir.
@@ -277,6 +362,7 @@ namespace Feralin.Unity
             var invalid = new List<string>();
             foreach (var row in rows)
             {
+                _userDataQueued |= row.Payload != null && row.Payload.Contains("\"" + UserDataHash.PropertyName + "\"");
                 if (row.Payload == null || row.Payload.Length > MaxEventChars)
                 {
                     invalid.Add(row.Id);
@@ -333,7 +419,12 @@ namespace Feralin.Unity
             }
             lock (_gate)
             {
-                _userId = string.IsNullOrEmpty(userId) ? null : userId;
+                var next = string.IsNullOrEmpty(userId) ? null : userId;
+                if (next != _userId)
+                {
+                    _userDataHashes = null;
+                }
+                _userId = next;
             }
         }
 
@@ -375,6 +466,7 @@ namespace Feralin.Unity
             lock (_gate)
             {
                 _userId = null;
+                _userDataHashes = null;
                 _anonymousId = null;
                 // Çıkışta oturum da yenilenir: sonraki hesap önceki oturumla bağlanmaz.
                 _sessionId = _sessionTimeout > TimeSpan.Zero ? Ulid.New(_now()) : null;
@@ -469,6 +561,8 @@ namespace Feralin.Unity
         {
             Consent consent;
             string userId, anonymousId, sessionId;
+            Dictionary<string, object> hashes;
+            DateTimeOffset? grantedAt;
             lock (_gate)
             {
                 if (_closed)
@@ -477,6 +571,8 @@ namespace Feralin.Unity
                 }
                 consent = _consent;
                 userId = options?.UserId ?? _userId;
+                hashes = userId == _userId ? _userDataHashes : null;
+                grantedAt = _adConsentAt;
                 anonymousId = options?.AnonymousId ?? _anonymousId;
                 sessionId = options?.SessionId ?? _sessionId;
             }
@@ -501,10 +597,21 @@ namespace Feralin.Unity
             {
                 Warn("geçersiz veya sunucuya ait " + removed.ToString(CultureInfo.InvariantCulture) + " özellik çıkarıldı");
             }
+            // Özet alanı yalnız SDK'nın ürettiği özeti taşır: oyunun aynı adla verdiği (düz olabilecek) değer düşer.
+            props.Remove(UserDataHash.PropertyName);
             var advertising = EffectiveAdvertising(consent);
             if (!advertising)
             {
                 props.Remove(EventRules.ClickProperty);
+                props.Remove(AdvertisingIdProperty);
+                // Referrer'ın Google tıklama kimlikleri izinsiz atıf olayına girmez.
+                if (eventName == FirstOpenEventName || eventName == DeepLinkEventName)
+                {
+                    foreach (var key in AttributionParams.GoogleClickIdKeys)
+                    {
+                        props.Remove(key);
+                    }
+                }
             }
             string installCode;
             lock (_gate)
@@ -515,6 +622,12 @@ namespace Feralin.Unity
             if (installCode != null)
             {
                 props[InstallCodeProperty] = installCode;
+            }
+
+            // Atıf olayı reklam izninin verildiği anı taşır: sunucu projenin izin süresi kuralını bu değerle uygular.
+            if (advertising && grantedAt.HasValue && (eventName == FirstOpenEventName || eventName == DeepLinkEventName))
+            {
+                props[ConsentAtProperty] = MiniJson.FormatTime(grantedAt.Value);
             }
 
             var now = _now();
@@ -553,7 +666,13 @@ namespace Feralin.Unity
             {
                 wire["session_id"] = sessionId;
             }
-            if (props.Count > 0)
+            // Özet yalnız kimliği bildirilen kullanıcının olayına ve 100 özellik sınırı içinde eklenir; dönüş değerinde yer almaz.
+            var withHashes = advertising && hashes != null && !eventName.StartsWith("fr_", StringComparison.Ordinal) && props.Count < EventRules.MaxProperties;
+            if (withHashes)
+            {
+                wire["properties"] = new Dictionary<string, object>(props, StringComparer.Ordinal) { [UserDataHash.PropertyName] = hashes };
+            }
+            else if (props.Count > 0)
             {
                 wire["properties"] = props;
             }
@@ -591,6 +710,19 @@ namespace Feralin.Unity
                     }
                     return null;
                 }
+                if (withHashes && !EffectiveAdvertising(_consent))
+                {
+                    // Reklam izni bu arada geri çekildiyse olay özetsiz kuyruğa girer.
+                    wire.Remove("properties");
+                    if (props.Count > 0)
+                    {
+                        wire["properties"] = props;
+                    }
+                    json = MiniJson.Write(wire);
+                    bytes = Encoding.UTF8.GetByteCount(json);
+                    withHashes = false;
+                }
+                _userDataQueued |= withHashes;
                 _queue.Add(new Queued(eventId, json, bytes));
                 if (_store != null)
                 {
@@ -697,7 +829,7 @@ namespace Feralin.Unity
             {
                 var until = _notBefore > _serverNotBefore ? _notBefore : _serverNotBefore;
                 var backoff = until - _now();
-                return new FeralinStatus(QueuedLocked(), _dropped, _consent, _closed, backoff > TimeSpan.Zero ? backoff : TimeSpan.Zero, _endpoint, _store != null, _queueProtection, _errorsSuppressed);
+                return new FeralinStatus(QueuedLocked(), _dropped, _consent, _closed, backoff > TimeSpan.Zero ? backoff : TimeSpan.Zero, _endpoint, _store != null, _queueProtection, _errorsSuppressed, _adConsentExpired);
             }
         }
 
@@ -805,6 +937,7 @@ namespace Feralin.Unity
                     return null;
                 }
                 drain.Rounds--;
+                DropUserDataIfNotAllowedLocked();
                 if (_pinned != null)
                 {
                     return _pinned;

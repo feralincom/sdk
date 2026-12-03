@@ -387,11 +387,11 @@ namespace Feralin.Unity
                 var at = _now();
                 if (advertising)
                 {
-                    ReadReferrer(source, raw => CompleteFirstOpen(at, raw));
+                    ReadReferrer(source, raw => ReadAdvertisingId(advertising, id => CompleteFirstOpen(at, raw, id)));
                 }
                 else
                 {
-                    CompleteFirstOpen(at, null);
+                    CompleteFirstOpen(at, null, null);
                 }
             }
             else if (startFollowUp)
@@ -422,7 +422,7 @@ namespace Feralin.Unity
             }
         }
 
-        private void CompleteFirstOpen(DateTimeOffset at, string raw)
+        private void CompleteFirstOpen(DateTimeOffset at, string raw, string advertisingId)
         {
             bool advertising;
             AttributionParams link;
@@ -453,6 +453,10 @@ namespace Feralin.Unity
             else
             {
                 props["attribution_source"] = AttributionSource.None;
+            }
+            if (advertising && advertisingId != null)
+            {
+                props[AdvertisingIdProperty] = advertisingId;
             }
             if (advertising && _metaAppId != null && _metaReferrerSource != null)
             {
@@ -502,6 +506,8 @@ namespace Feralin.Unity
                     Warn("emülatör denetimi yapılamadı: " + ex.GetType().Name);
                 }
             }
+            // İşletim sistemi ve sürümü kişisel veri ya da atıf kanıtı değildir: reklam izninden bağımsız eklenir.
+            _operatingSystem?.WriteTo(props);
             var tracked = TrackWithPage(FirstOpenEventName, props, new TrackOptions { OccurredAt = at }, null);
             if (tracked == null)
             {

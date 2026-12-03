@@ -43,6 +43,7 @@ type SafeStorage = { getItem(key: string): string | null; setItem(key: string, v
 function clean(value: string | null): string | null {
   if (value === null) return null;
   const v = value.trim();
+  // eslint-disable-next-line no-control-regex -- denetim karakteri taşıyan değer bilerek reddedilir
   if (v === "" || v.length > MAX_VALUE || /[\s\u0000-\u001f\u007f]/.test(v)) return null;
   return v;
 }

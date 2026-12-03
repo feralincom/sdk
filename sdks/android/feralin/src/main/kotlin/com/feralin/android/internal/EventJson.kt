@@ -113,11 +113,14 @@ internal object EventJson {
         val properties = root.optJSONObject("properties")
         if (properties?.optBoolean("consent_followup", false) == true) return null
         val attributionEvent = root.optString("event_name") in ATTRIBUTION_EVENTS
-        if (!attributionEvent && properties?.has("fr_click") != true) return payload
+        if (!attributionEvent && properties?.has("fr_click") != true && properties?.has(UserDataHash.PROPERTY) != true) return payload
         properties?.remove("fr_click")
+        properties?.remove(UserDataHash.PROPERTY)
         if (attributionEvent) {
             UTM_KEYS.forEach { properties?.remove(it) }
+            AttributionParams.GOOGLE_REFERRER_KEYS.forEach { properties?.remove(it) }
             properties?.remove("first_open_at")
+            properties?.remove(AdvertisingIdSource.PROPERTY)
             if (properties?.has("attribution_source") == true) properties.put("attribution_source", "none")
             root.put("consent", encodeConsent(consent))
         }

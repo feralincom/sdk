@@ -94,7 +94,8 @@ func makeClient(
     signingKey: SigningKey? = nil,
     childDirected: Bool = false,
     consentMaxAgeDays: Int? = nil,
-    advertisingConsentGrantedAt: Date? = nil
+    advertisingConsentGrantedAt: Date? = nil,
+    sdk: SDKIdentity = .swift
 ) throws -> FeralinClient {
     var configuration = FeralinClient.Configuration(
         projectKey: testKey,
@@ -104,6 +105,7 @@ func makeClient(
         batchSize: batchSize,
         queueLimit: queueLimit,
         attribution: attribution,
+        sdk: sdk,
         storageDirectory: storageDirectory,
         sessionTimeout: sessionTimeout,
         installCode: installCode,

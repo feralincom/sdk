@@ -6,14 +6,14 @@ Feralin ölçüm SDK'sının Capacitor eklentisi (Capacitor 7+, Capacitor 8.6 il
 
 | Konu | Durum |
 |---|---|
-| TypeScript katmanı ve web yedeği | 14 birim testi geçiyor (sahte yerel eklenti, sahte ve gerçek `@feralin/web` derlemesi); `tsc` `skipLibCheck: false` ile `@capacitor/core` 8.6.0 ve `@feralin/web` bildirimlerine karşı geçti |
+| TypeScript katmanı ve web yedeği | 17 birim testi geçiyor (sahte yerel eklenti, sahte ve gerçek `@feralin/web` derlemesi); `tsc` `skipLibCheck: false` ile `@capacitor/core` 8.6.0 ve `@feralin/web` bildirimlerine karşı geçti |
 | Android köprüsü (`android/src/main/java/com/feralin/capacitor/FeralinPlugin.java`) | `javac` ile @capacitor/android 8.6.0 kaynağına, Android 36 `android.jar` ve gerçek Feralin AAR'ına karşı derlendi (Capacitor'ın kendi sıçrama ekranı sınıfları yerel önbellekte eksik kitaplık yüzünden derlenmedi; eklenti sınıfı hatasız). Gradle ile gerçek Capacitor uygulamasında **derlenmedi**, emülatörde ve cihazda **çalıştırılmadı** |
 | iOS ortak köprüsü (`FeralinBridge.swift`) | sdks/cordova kopyasıyla birebir aynı; Linux'ta Feralin Swift çekirdeğiyle derlendi, 7 XCTest geçti |
 | iOS Capacitor sarmalayıcısı (`FeralinPlugin.swift`) | **Derlenmedi**: Capacitor çerçevesi ve iOS hedefi için Mac ve Xcode gerekir (`BLOCKED_EXTERNAL`) |
 | Olayın toplayıcıya ulaşması | Uygulama içinde **sınanmadı** (emülatör, iPhone ve Capacitor uygulaması gerekir) |
 | npm yayını | Yapılmadı; site sahibinin açık onayı gerekir |
 
-Android'de olaylar `platform=android`, `sdk=feralin-android`; iOS'ta `platform=ios`, `sdk=@feralin/capacitor`; web'de `platform=web`, `sdk=@feralin/web` ile gider. Toplayıcı şemasında ayrı bir Capacitor platform değeri yoktur.
+Android'de ve iOS'ta olaylar `platform=capacitor`, `sdk=@feralin/capacitor` ile gider (3 Aralık 2026); web yedeğinde `platform=web`, `sdk=@feralin/web` kalır. `capacitor` değeri işletim sistemini söylemez; işletim sistemi ilk açılış olayındaki `os_name` (`android`, `ios`) ve `os_version` ile bildirilir. Bu yüzden iOS'ta `trackFirstOpen()` çağrılmalıdır; Android'de ilk açılış otomatiktir.
 
 ## Kurulum
 
@@ -52,7 +52,16 @@ if (link.status === "delivered" && link.path) router.push(link.path); // yolu ke
 // Kaldırma ölçümü (push eklentinizden gelen belirteç ve ileti verisi)
 await Feralin.setPushToken(token);             // Android: FCM belirteci; iOS: APNs belirtecinin onaltılı yazımı
 if (Feralin.isUninstallCheck(notification.data)) return;
+await Feralin.trackPushOpen(notification.data); // bildirime dokunarak açılış (fr_push_open)
 ```
+
+### E-posta ve telefon özeti (reklam ağı eşleşmesi)
+
+```ts
+await Feralin.identify("kullanici_42", { email: girisEpostasi, phone: "+905551112233" });
+```
+
+Değer cihazda normalize edilir, SHA-256 ile özetlenir ve atılır: kuyruğa, diske, loga ve ağa düz değer yazılmaz. Özet yalnız reklam ölçümü izni açıkken üretilir ve `fr_` sistem olayları dışındaki olaylara `fr_user_data` olarak eklenir. İzin yoksa ya da çocuk kipi açıksa hiçbir şey üretilmez; izin sonradan verilirse çağrıyı yineleyin. Kullanıcı değişince, izin geri çekilince ve çıkışta özet silinir. Telefonu ülke koduyla (`+90…`) verin. Özeti yerel çekirdek üretir; tarayıcıda `@feralin/web/user-data` (0.2.1 ve sonrası) kullanılır. Toplayıcı özeti olay deposuna yazmaz; yalnız panelde açık bir reklam ağı dönüşüm hedefi varsa kullanır. Kurallar Web ve Node SDK ile aynıdır. Cihazda denenmedi.
 
 - İzin: Android ve web'de `consent` verilmezse izin bekleniyor sayılır. iOS'ta verilmezse analitik kapalı sayılır ve diskteki kuyruk silinir; saklı kararı her açılışta verin.
 - Derin bağlantı: Android App Link niyetleri (`handleOnNewIntent`) ve iOS Universal Link'leri (`capacitorOpenUniversalLink` bildirimi, açılış adresi `ApplicationDelegateProxy.lastURL`) otomatik yakalanır; `autoCaptureDeepLinks: false` ile kapatılır. Kısa link yolu için `handleShortLink(url)`.
@@ -70,4 +79,4 @@ node --test test/*.test.mjs
 
 Capacitor plugin for Feralin. `Feralin` (TypeScript) validates input; Android calls the Feralin Android core (`FeralinPlugin.java`, local Maven repo produced by `scripts/vendor.mjs`), iOS calls the Feralin Swift core (`FeralinPlugin.swift` + shared `FeralinBridge.swift`), and the browser falls back to `@feralin/web`.
 
-Verification status: 14 JS/TS unit tests pass (mocked native bridge, mocked and real `@feralin/web` build) and the type check passes against `@capacitor/core` 8.6.0. The Android plugin class compiles with `javac` against `@capacitor/android` 8.6.0 sources and the real Feralin AAR; it has **not** been built with Gradle inside a Capacitor app or run on a device. The iOS plugin is **not compiled** (needs a Mac and Xcode); the shared bridge compiles and passes XCTest on Linux. Event receipt from a real app is **not verified**. Not published to npm.
+Verification status: 17 JS/TS unit tests pass (mocked native bridge, mocked and real `@feralin/web` build) and the type check passes against `@capacitor/core` 8.6.0. The Android plugin class compiles with `javac` against `@capacitor/android` 8.6.0 sources and the real Feralin AAR; it has **not** been built with Gradle inside a Capacitor app or run on a device. The iOS plugin is **not compiled** (needs a Mac and Xcode); the shared bridge compiles and passes XCTest on Linux. Event receipt from a real app is **not verified**. Not published to npm.

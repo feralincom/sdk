@@ -12,7 +12,7 @@ buildscript {
 
 apply plugin: "com.android.library"
 
-def feralinCoreVersion = "0.1.0"
+def feralinCoreVersion = "0.2.0"
 
 // Maven Central yayını BLOCKED_EXTERNAL: çekirdek, npm paketiyle gelen yerel depodan (scripts/vendor.mjs) çözülür. Çözümlemeyi
 // uygulama modülü de yaptığı için depo tüm projelere eklenir; kapsam yalnız com.feralin grubudur.

@@ -1,7 +1,9 @@
 import 'dart:convert';
 
+import 'attribution.dart' show googleReferrerKeys;
 import 'event_store.dart';
 import 'types.dart';
+import 'user_data.dart' show userDataProperty;
 
 /// Olaya eklenen bağlam: IP, reklam kimliği, cihaz modeli, ekran veya başka parmak izi alanı içermez.
 class AppContext {
@@ -18,7 +20,7 @@ class AppContext {
   final String? appBuild;
 }
 
-const int _maxProperties = 100;
+const int maxEventProperties = 100;
 const int _maxDepth = 8;
 final RegExp _propertyName = RegExp(r'^[a-zA-Z][a-zA-Z0-9_]{0,63}$');
 final RegExp _eventName = RegExp(r'^[a-z][a-z0-9_]*$');
@@ -35,7 +37,7 @@ Map<String, Object?> sanitizeProperties(Map<String, Object?>? properties) {
   if (properties == null || properties.isEmpty) return const {};
   final out = <String, Object?>{};
   for (final entry in properties.entries) {
-    if (out.length >= _maxProperties) break;
+    if (out.length >= maxEventProperties) break;
     if (!_propertyName.hasMatch(entry.key)) continue;
     final clean = _sanitizeValue(entry.value, 0);
     if (!identical(clean, _dropped) && clean != null) out[entry.key] = clean;
@@ -140,13 +142,21 @@ String? withoutAttribution(String payload, Consent consent) {
       : null;
   if (properties?['consent_followup'] == true) return null;
   final attributionEvent = _attributionEvents.contains(decoded['event_name']);
-  if (!attributionEvent && properties?.containsKey('fr_click') != true) {
+  if (!attributionEvent &&
+      properties?.containsKey('fr_click') != true &&
+      properties?.containsKey(userDataProperty) != true &&
+      properties?.containsKey('advertising_id') != true) {
     return payload;
   }
   if (properties != null) {
     properties.remove('fr_click');
+    properties.remove(userDataProperty);
+    properties.remove('advertising_id');
     if (attributionEvent) {
       for (final key in _utmKeys) {
+        properties.remove(key);
+      }
+      for (final key in googleReferrerKeys) {
         properties.remove(key);
       }
       properties.remove('first_open_at');

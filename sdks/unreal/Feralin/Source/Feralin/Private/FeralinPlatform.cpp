@@ -1,6 +1,8 @@
 #include "FeralinPlatform.h"
 
 #include "Async/Async.h"
+#include "HAL/PlatformMisc.h"
+#include "HAL/PlatformProperties.h"
 
 #if PLATFORM_ANDROID
 #include <jni.h>
@@ -146,6 +148,43 @@ namespace FeralinPlatform
 #else
 		return nullptr;
 #endif
+	}
+
+	std::string OsName()
+	{
+		// tvOS ve visionOS hedeflerinde PLATFORM_IOS da 1'dir: önce onlar denetlenir.
+#if PLATFORM_ANDROID
+		return "android";
+#elif defined(PLATFORM_TVOS) && PLATFORM_TVOS
+		return "tvos";
+#elif defined(PLATFORM_VISIONOS) && PLATFORM_VISIONOS
+		return "visionos";
+#elif PLATFORM_IOS
+		return "ios";
+#elif defined(PLATFORM_WINDOWS) && PLATFORM_WINDOWS
+		return "windows";
+#elif defined(PLATFORM_MAC) && PLATFORM_MAC
+		return "macos";
+#elif defined(PLATFORM_LINUX) && PLATFORM_LINUX
+		return "linux";
+#else
+		// Konsol ve öteki hedefler: motorun platform adı küçük harfle bildirilir; uydurma bir eşleme yapılmaz.
+		std::string Name;
+		const char* Raw = FPlatformProperties::IniPlatformName();
+		for (const char* It = Raw; It != nullptr && *It != '\0'; ++It)
+		{
+			const char C = *It;
+			Name.push_back(C >= 'A' && C <= 'Z' ? static_cast<char>(C - 'A' + 'a') : C);
+		}
+		return Name;
+#endif
+	}
+
+	std::string OsVersion()
+	{
+		const FString Version = FPlatformMisc::GetOSVersion();
+		const FTCHARToUTF8 Converted(*Version);
+		return std::string(Converted.Get(), static_cast<std::size_t>(Converted.Length()));
 	}
 }
 

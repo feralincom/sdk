@@ -103,6 +103,13 @@ public class FeralinAndroidPlugin extends GodotPlugin {
     }
 
     /** Install Referrer'ı okur; install_referrer sinyali tam bir kez gelir. Yalnız reklam izniyle çağrılmalıdır (GDScript çekirdeği bunu sağlar). */
+    /** Android sürümü (ör. "14"); ilk açılış olayına os_version olarak eklenir. Cihaz kimliği değildir. */
+    @UsedByGodot
+    public String osVersion() {
+        String release = android.os.Build.VERSION.RELEASE;
+        return release != null ? release : "";
+    }
+
     @UsedByGodot
     public synchronized void readInstallReferrer() {
         if (referrerRequested || getActivity() == null) {

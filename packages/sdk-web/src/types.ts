@@ -34,6 +34,15 @@ export type FeralinOptions = {
    * plandaki sekmenin süresi sayılmaz. Olay ölçülen sayfanın adresini ve başlığını taşır. `false` olayı tümüyle kapatır.
    */
   pageEngagement?: boolean;
+  /**
+   * Reklam ağı eşleştirme kimlikleri (varsayılan true). Yalnız `consent.advertising === true` iken çalışır: adres çubuğundaki tıklama
+   * kimliği (`fbclid`, `gclid`, `gbraid`, `wbraid`, `ttclid`, `ScCid`, `epik`) ve ağın kendi çerezi (`_fbc`, `_fbp`, `_ttp`, `_scid`,
+   * `_epik`) okunur, olaya `fbc`, `fbp`, `gclid`, `gbraid`, `wbraid`, `ttclid`, `ttp`, `sc_click_id`, `sc_cookie1`, `epik` özelliği olarak
+   * eklenir (`fr_` sistem olayları hariç) ve adresten okunan değer sonraki sayfalar için depoda saklanır (Meta ve Google 90 gün, ötekiler
+   * 30 gün). Reklam izni yokken hiçbiri okunmaz; izin geri çekilince saklanan değer ve bekleyen olaylardaki kopyası silinir.
+   * `false` özelliği tümüyle kapatır: yalnız tıklama kimliğinin türü (`fr_click_type`) gider.
+   */
+  adClickIds?: boolean;
   /** Toplu gönderim aralığı ms (varsayılan 2000) */
   flushIntervalMs?: number;
   /** Toplu gönderim boyutu (varsayılan 50, en fazla 500) */

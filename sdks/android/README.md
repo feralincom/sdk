@@ -75,12 +75,13 @@ Feralin.getStatus().consent?.advertising // verilen değer; verilmediyse null
 
 ### İzin yoksa attribution yok
 
-`fr_click`, `utm_*` ve Play Install Referrer okuma yalnız `consent.advertising == true` iken kullanılır. Aksi halde:
+`fr_click`, `utm_*`, Play Install Referrer okuma ve referrer'daki Google Ads tıklama kimlikleri (`gclid`, `gbraid`, `wbraid`) yalnız `consent.advertising == true` iken kullanılır. Aksi halde:
 
 - Referrer hiç okunmaz.
-- `app_first_open` ve `deep_link_opened` üretilir, ama `attribution_source=none` taşır; `fr_click` ve `utm_*` yoktur. Sunucu bu olaylardan tıklama eşlemez.
+- `app_first_open` ve `deep_link_opened` üretilir, ama `attribution_source=none` taşır; `fr_click`, `utm_*`, `gclid`, `gbraid`, `wbraid` yoktur. Sunucu bu olaylardan tıklama eşlemez.
 - Uygulama `track` ile kendi `fr_click` özelliğini verse de çıkarılır.
-- İzin geri çekilirse kuyrukta bekleyen `app_first_open` ve `deep_link_opened` kaybolmaz: `fr_click` ve `utm_*` çıkarılır, `attribution_source=none` olur, izin bloğu güncellenir. Uygulama olaylarından yalnız `fr_click` çıkarılır. Yalnız kanıt taşıyan `consent_followup` olayı silinir.
+- İzin geri çekilirse kuyrukta bekleyen `app_first_open` ve `deep_link_opened` kaybolmaz: `fr_click`, `utm_*`, `gclid`, `gbraid`, `wbraid` çıkarılır, `attribution_source=none` olur, izin bloğu güncellenir. Uygulama olaylarından yalnız `fr_click` çıkarılır. Yalnız kanıt taşıyan `consent_followup` olayı silinir.
+- Google Ads uygulama kampanyası doğrudan Play'e gittiğinde referrer `gclid` (bazen `gbraid`, `wbraid`) taşır; izin varken `app_first_open` olayına aynı adlarla eklenir (`attribution_source=play_install_referrer`). Değer `^[A-Za-z0-9._~-]{4,512}$` desenine uymalıdır, aynı anahtarın ilk değeri geçerlidir, loga yazılmaz. Organik görünümlü UTM ile gelse de kanıttır. Yalnız Play referrer'ından okunur; AppGallery referrer'ında ve App Link adresinde okunmaz. Birim testlidir; gerçek Google Ads kurulumuyla sınanmadı.
 
 İzin sonradan `true` olursa:
 
@@ -105,6 +106,14 @@ Feralin.identify("kullanici_42") // PII vermeyin
 Feralin.flush { result -> /* HTTP durumu */ }
 Feralin.reset() // çıkış: kimlikler yenilenir, kuyruk silinir
 ```
+
+### E-posta ve telefon özeti (reklam ağı eşleşmesi)
+
+```kotlin
+Feralin.identify("kullanici_42", UserData(email = girisEpostasi, phone = "+905551112233"))
+```
+
+Değer cihazda normalize edilir, SHA-256 ile özetlenir ve atılır: kuyruğa, diske, loga ve ağa düz değer yazılmaz. Özet yalnız reklam ölçümü izni açıkken üretilir ve `fr_` sistem olayları dışındaki olaylara `fr_user_data` olarak eklenir. İzin yoksa ya da çocuk kipi açıksa hiçbir şey üretilmez; izin sonradan verilirse çağrıyı yineleyin. Kullanıcı değişince, izin geri çekilince ve çıkışta özet silinir. Telefonu ülke koduyla (`+90…`) verin. Toplayıcı özeti olay deposuna yazmaz; yalnız panelde açık bir reklam ağı dönüşüm hedefi varsa kullanır. Kurallar Web ve Node SDK ile aynıdır. Cihazda denenmedi.
 
 ### Grup, kullanıcı ve global özellikler
 
@@ -362,12 +371,19 @@ FeralinConfig(
 - Mağaza beyanları (Google Play Data Safety) için panelde **SDK Merkezi > Mağaza gizlilik beyanı yardımcısı** projenin ayarlarına göre
   SDK'nın topladığı veri türlerini listeler. Yardımcıdır, hukuki tavsiye değildir.
 
-## İşletim sistemi sürümü (reklam ağına uygulama olayı)
+## İşletim sistemi ve sürümü (reklam ağına uygulama olayı)
 
-SDK ilk açılış olayına `os_version` ekler (`Build.VERSION.RELEASE`, ör. `14`). Cihaz kimliği değildir. Panelde bir Meta dönüşüm hedefi
-açıksa, sunucu bu kurulumun olaylarını Meta'ya uygulama olayı olarak (`action_source: app`) gönderirken bu değeri kullanır; sürümü
-bildirmeyen (eski SDK) kurulumun uygulama olayı gönderilmez ve hedef ekranında "kurulum işletim sistemi sürümünü bildirmedi" görünür.
-Feralin reklam kimliği toplamadığı için Meta'da eşleşme yalnız e-posta / telefon özeti, harici kimlik ya da Meta tıklama kimliğiyle olur.
+SDK ilk açılış olayına `os_name` (`android`) ve `os_version` ekler (`Build.VERSION.RELEASE`, ör. `14`). Cihaz kimliği değildir. Panelde
+bir reklam ağı dönüşüm hedefi (Meta, TikTok, Snap, Pinterest) açıksa sunucu bu kurulumun olaylarını ağa uygulama olayı olarak gönderirken
+bu değerleri kullanır. Meta ve Snap sürümü zorunlu sayar: sürümü bildirmeyen (eski SDK) kurulumun uygulama olayı o ağlara gönderilmez ve
+hedef ekranında "kurulum işletim sistemi sürümünü bildirmedi" görünür.
+
+`os_name` sarmalayıcılar içindir (28 Kasım 2026): React Native, Cordova ve Capacitor olayı `platform` alanında kendi adını taşır
+(`react_native`, `cordova`, `capacitor`) ve işletim sistemini söylemez; sunucu onu ilk açılıştaki `os_name` değerinden okur. Bu alanı bildirmeyen eski çekirdekle
+kurulmuş sarmalayıcı kurulumunun uygulama olayı reklam ağına gitmez ("kurulum işletim sistemini bildirmedi"). `platform` değeri `android`
+olan kurulumlarda işletim sistemi platformdan bilinir, eski sürümler de çalışmaya devam eder.
+
+Eşleşme e-posta / telefon özeti, harici kimlik, ağın tıklama kimliği ya da (proje ayarında açıksa) reklam kimliğiyle olur.
 
 ## İsteğe bağlı reklam kimliği (GAID)
 

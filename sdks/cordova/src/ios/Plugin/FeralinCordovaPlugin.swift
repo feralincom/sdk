@@ -11,7 +11,7 @@ final class FeralinCordovaPlugin: CDVPlugin {
         let config = command.argument(at: 0) as? [String: Any] ?? [:]
         let name = config["sdkName"] as? String ?? "cordova-plugin-feralin"
         let version = config["sdkVersion"] as? String ?? "0.0.0-dev"
-        send(command, bridge.initialize(config, sdkName: name, sdkVersion: version))
+        send(command, bridge.initialize(config, sdkName: name, sdkVersion: version, platform: .cordova))
     }
 
     @objc func setConsent(_ command: CDVInvokedUrlCommand) {
@@ -33,7 +33,8 @@ final class FeralinCordovaPlugin: CDVPlugin {
 
     @objc func identify(_ command: CDVInvokedUrlCommand) {
         guard let userID = command.argument(at: 0) as? String else { return send(command, false) }
-        run(command) { bridge in await bridge.identify(userID) }
+        let userData = command.argument(at: 1) as? [String: Any]
+        run(command) { bridge in await bridge.identify(userID, userData: userData) }
     }
 
     @objc func reset(_ command: CDVInvokedUrlCommand) {
@@ -96,6 +97,11 @@ final class FeralinCordovaPlugin: CDVPlugin {
     @objc func setPushToken(_ command: CDVInvokedUrlCommand) {
         guard let token = command.argument(at: 0) as? String else { return send(command, nil) }
         run(command) { bridge in await bridge.setPushToken(token) }
+    }
+
+    @objc func trackPushOpen(_ command: CDVInvokedUrlCommand) {
+        let data = command.argument(at: 0)
+        run(command) { bridge in await bridge.trackPushOpen(data) }
     }
 
     @objc func installIdentifier(_ command: CDVInvokedUrlCommand) {

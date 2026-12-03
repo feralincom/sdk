@@ -23,4 +23,9 @@ namespace FeralinPlatform
 
 	// iOS ATT durumu; başka platformda boş.
 	std::function<feralin::game::TrackingStatus()> MakeTrackingStatus();
+
+	// İşletim sistemi adı (android, ios, tvos, visionos, windows, macos, linux; öteki hedeflerde motorun platform adı küçük harfle)
+	// ve sürümü (FPlatformMisc::GetOSVersion). Motorun bildirdiği değerlerdir; ilk açılış olayına eklenir.
+	std::string OsName();
+	std::string OsVersion();
 }

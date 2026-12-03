@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "feralin-django"
-version = "0.1.0"
+version = "0.1.1"
 description = "Feralin Python SDK için Django ara katmanı: istek başına izin ve kimlik geçirme"
 readme = "README.md"
 requires-python = ">=3.10"
@@ -20,7 +20,7 @@ classifiers = [
   "Programming Language :: Python :: 3 :: Only",
   "Typing :: Typed",
 ]
-dependencies = ["feralin>=0.1,<0.2", "django>=4.2"]
+dependencies = ["feralin>=0.1,<0.3", "django>=4.2"]
 
 [project.urls]
 Homepage = "https://feralin.com"

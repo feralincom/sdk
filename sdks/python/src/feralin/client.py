@@ -53,9 +53,10 @@ from .profile import (
 from .revenue import REVENUE_EVENT_NAME, Receipt, revenue_properties
 from .transport import Transport, urllib_transport
 from .ulid import ULIDGenerator
+from .user_data import USER_DATA_PROPERTY, UserData, hash_user_data
 
 SDK_NAME = "feralin-python"
-SDK_VERSION = "0.1.0"
+SDK_VERSION = "0.2.0"
 PLATFORM = "python"
 SCHEMA_VERSION = 1
 
@@ -226,10 +227,11 @@ class Client:
         session_id: str | None = None,
         occurred_at: datetime | None = None,
         context: Context | None = None,
+        user_data: UserData | Mapping[str, Any] | None = None,
     ) -> UtpEvent | None:
         """Satın alma ya da abonelik beyanı (`feralin_purchase`). İstemci beyanıdır: sunucu satırı yalnız makbuz doğrulayıcısı
         onaylarsa REAL_VERIFIED sayar, aksi hâlde ESTIMATED kalır; `verified` alanı hiçbir zaman gönderilmez.
-        Sözleşme dışı girdide InvalidEventError fırlatır; izin yoksa None döner."""
+        Sözleşme dışı girdide InvalidEventError fırlatır; izin yoksa None döner. `user_data` için `track` açıklamasına bakın."""
         props = revenue_properties(
             transaction_id,
             amount_minor,
@@ -248,6 +250,7 @@ class Client:
             session_id=session_id,
             occurred_at=occurred_at,
             context=context,
+            user_data=user_data,
         )
 
     def capture_error(
@@ -288,11 +291,15 @@ class Client:
         session_id: str | None = None,
         occurred_at: datetime | None = None,
         context: Context | None = None,
+        user_data: UserData | Mapping[str, Any] | None = None,
     ) -> UtpEvent | None:
         """Olayı doğrular, UTP v1 biçimine çevirir ve kuyruğa ekler; ağ çağrısı yapmaz.
 
         consent.analytics False ise olay üretilmez ve None döner. Doğrulama hatalarında InvalidEventError
         fırlatır; kapalı istemcide ClientClosedError.
+
+        `user_data` reklam ağı eşleşmesi için e-posta/telefondur (telefon ülke koduyla, `+90…`); yalnız consent.advertising
+        True iken kullanılır. Değer bu süreçte normalize edilip SHA-256 ile özetlenir, olaya yalnız özet (`fr_user_data`) girer.
         """
         with self._lock:
             closed, consent, default_user, globals_ = self._closed, self._consent, self._user_id, self._globals
@@ -314,6 +321,14 @@ class Client:
                 if key not in merged and len(merged) < MAX_PROPERTIES:
                     merged[key] = value
             props = merged or None
+        # E-posta/telefon özeti yalnız SDK'nın kendi hesabıdır (çağıranın aynı adla verdiği değer düşer); yalnız reklam izniyle, `fr_`
+        # sistem olayları dışında ve şemanın 100 özellik sınırı içinde eklenir.
+        if props and USER_DATA_PROPERTY in props:
+            props = {key: value for key, value in props.items() if key != USER_DATA_PROPERTY}
+        if consent.advertising and not name.startswith(SYSTEM_EVENT_PREFIX):
+            hashed = hash_user_data(user_data)
+            if hashed and len(props or {}) < MAX_PROPERTIES:
+                props = {**(props or {}), USER_DATA_PROPERTY: hashed}
         uid = validate_identifier(user_id, "user_id") or default_user
         aid = validate_identifier(anonymous_id, "anonymous_id")
         sid = validate_identifier(session_id, "session_id")

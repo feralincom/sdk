@@ -95,11 +95,26 @@ namespace Feralin.Unity
         [SerializeField, Min(0), Tooltip("Dakikada gönderilecek en çok hata olayı.")]
         private int errorsPerMinute = 10;
 
+        [SerializeField, Tooltip("Çocuklara yönelik oyun (COPPA): reklam ölçümü ve kişiselleştirme izni her zaman kapalı sayılır.")]
+        private bool childDirected;
+
+        [SerializeField, Range(0, 3650), Tooltip("Reklam ölçümü izninin geçerlilik süresi (gün); 0 süresiz. Dolunca izin yeniden sorulana kadar verilmemiş sayılır.")]
+        private int consentMaxAgeDays;
+
+        [SerializeField, Tooltip("Reklam kimliğini ilk açılışta, yalnız reklam ölçümü izniyle okur (varsayılan kapalı). Android'de play-services-ads-identifier ve AD_ID iznini oyun ekler.")]
+        private bool collectAdvertisingId;
+
         private UnityErrorHooks _errorHooks;
         private bool _deepLinkSubscribed;
 
         /// <summary>Etkin bileşen; yoksa <c>null</c>.</summary>
         public static FeralinBehaviour Instance { get; private set; }
+
+        /// <summary>
+        /// Reklam kimliğini oyunun kendisi okuyorsa verdiği kaynak (iOS'ta ATT izni <c>authorized</c> olduktan sonra IDFA). Kurulumdan önce
+        /// atanır; yalnız <c>collectAdvertisingId</c> açıkken kullanılır. Atanmazsa Android'de SDK'nın kendi okuyucusu kullanılır.
+        /// </summary>
+        public static IAdvertisingIdSource AdvertisingIdSource { get; set; }
 
         /// <summary>Çekirdek istemci; yapılandırılmadıysa <c>null</c>.</summary>
         public FeralinClient Client { get; private set; }
@@ -108,7 +123,8 @@ namespace Feralin.Unity
         /// Koddan kurulum: sahneler arası kalıcı bir GameObject oluşturur. Zaten etkin bir bileşen varsa onu döndürür.
         /// Geçersiz anahtar veya adres oyunu düşürmez; hata Console'a yazılır, <see cref="Client"/> <c>null</c> kalır.
         /// </summary>
-        public static FeralinBehaviour Initialize(string projectKey, string collectUrl, Consent consent = null, string attributionApiUrl = null, string projectId = null, SigningKey signingKey = null)
+        public static FeralinBehaviour Initialize(string projectKey, string collectUrl, Consent consent = null, string attributionApiUrl = null, string projectId = null, SigningKey signingKey = null,
+            bool childDirected = false, int consentMaxAgeDays = 0, bool collectAdvertisingId = false)
         {
             if (Instance != null)
             {
@@ -122,6 +138,9 @@ namespace Feralin.Unity
             behaviour.projectId = projectId ?? "";
             behaviour.signingKeyId = signingKey?.Id ?? "";
             behaviour.signingKeySecret = signingKey?.Secret ?? "";
+            behaviour.childDirected = childDirected;
+            behaviour.consentMaxAgeDays = consentMaxAgeDays;
+            behaviour.collectAdvertisingId = collectAdvertisingId;
             behaviour.Configure(consent);
             return behaviour;
         }
@@ -172,10 +191,16 @@ namespace Feralin.Unity
                     // İki alan da boşsa imza kapalıdır; yalnız biri doluysa kurucu yapılandırma hatası verir.
                     SigningKey = string.IsNullOrEmpty(signingKeyId) && string.IsNullOrEmpty(signingKeySecret) ? null : new SigningKey(signingKeyId, signingKeySecret),
                     EmulatorSource = UnityAttribution.CreateEmulatorSource(),
+                    // İşletim sistemi motorun bildirdiği değerdir (Android, iOS, masaüstü, konsol, WebGL); ilk açılışa eklenir.
+                    OperatingSystem = OperatingSystemInfo.FromUnity(Application.platform.ToString(), SystemInfo.operatingSystem),
                     HuaweiReferrerSource = UnityAttribution.CreateHuaweiReferrerSource(),
                     // Kısa link çözümlemesinde yalnız cihaz sınıfı bildirilir; model ve sürüm gönderilmez.
                     ShortLinkDevice = Application.platform == RuntimePlatform.IPhonePlayer ? "ios"
                         : Application.platform == RuntimePlatform.Android ? "android" : "desktop",
+                    ChildDirected = childDirected,
+                    ConsentMaxAgeDays = consentMaxAgeDays > 0 ? consentMaxAgeDays : (int?)null,
+                    CollectAdvertisingId = collectAdvertisingId,
+                    AdvertisingIdSource = AdvertisingIdSource ?? UnityAttribution.CreateAdvertisingIdSource(),
                     Errors = new ErrorOptions { SampleRate = errorSampleRate, MaxPerMinute = errorsPerMinute },
                 });
                 if (captureErrors)
@@ -249,6 +274,58 @@ namespace Feralin.Unity
                 return;
             }
             Client.BindInstall(UnityAttribution.CreateAdServicesTokenSource(), onComplete);
+        }
+
+        /// <summary>
+        /// E-posta servis sağlayıcısının tıklama izleme adresini (SendGrid, Iterable, Braze, Klaviyo…) Feralin kısa linkine çözer. Oyun
+        /// ESP alanından bir bağlantıyla açıldığında çağrılır; dönen adres <see cref="FeralinClient.HandleDeepLink"/> ya da
+        /// <see cref="FeralinClient.HandleShortLink"/> ile işlenir. Yönlendirmeler izlenmeden en çok dört adım okunur, yalnız https
+        /// izlenir; çözülemezse o anki adres döner. İzin ve kurulu istemci gerektirmez, olay üretmez. Ana iş parçacığından çağrılır;
+        /// geri çağrı da ana iş parçacığında gelir. WebGL'de tarayıcı yönlendirmeyi kendisi izlediğinden adres çözülmeden döner.
+        /// </summary>
+        public static void ResolveTrackedLink(string url, Action<string> onResult)
+        {
+            if (onResult == null)
+            {
+                return;
+            }
+            try
+            {
+                FeralinClient.ResolveTrackedLink(url, OpenTrackedLinkHop, onResult);
+            }
+            catch (Exception ex)
+            {
+                // Buraya yalnız çağıranın geri çağrısındaki hata ulaşır; oyun döngüsü kesilmez.
+                Debug.LogWarning("[Feralin] geri çağrı hatası: " + ex.GetType().Name);
+            }
+        }
+
+        // Tek adım: yönlendirme izlenmez, gövde indirilmez; yalnız durum kodu ve Location okunur.
+        private static void OpenTrackedLinkHop(string url, Action<TrackedLinkHop> onComplete)
+        {
+            var web = new UnityEngine.Networking.UnityWebRequest(url, UnityEngine.Networking.UnityWebRequest.kHttpVerbGET)
+            {
+                redirectLimit = 0,
+                timeout = (int)TrackedLinkResolver.Timeout.TotalSeconds,
+            };
+#if !UNITY_WEBGL || UNITY_EDITOR
+            // Tarayıcı User-Agent başlığının değiştirilmesine izin vermez.
+            web.SetRequestHeader("User-Agent", TrackedLinkResolver.UserAgent);
+#endif
+            web.SendWebRequest().completed += _ =>
+            {
+                // Bağlantı hatasında durum 0 kalır ve çözümleme o adreste biter.
+                var hop = new TrackedLinkHop((int)web.responseCode, web.GetResponseHeader("Location"));
+                web.Dispose();
+                try
+                {
+                    onComplete(hop);
+                }
+                catch (Exception ex)
+                {
+                    Debug.LogWarning("[Feralin] geri çağrı hatası: " + ex.GetType().Name);
+                }
+            };
         }
 
         private void Update()

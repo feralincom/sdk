@@ -158,6 +158,20 @@ public class HuaweiInstallReferrerTests
         Assert.Equal(0, huawei.Reads);
     }
 
+    [Fact]
+    public void PlayGoogleClickIdIsEvidenceAndAppGalleryGclidIsIgnored()
+    {
+        var huawei = new FakeHuawei { Value = "fr_click=clk_hw" };
+        var result = StoreReferrerChain.Resolve("utm_source=google-play&utm_medium=organic&gclid=Cj0K_play_1", huawei);
+        Assert.Equal("Cj0K_play_1", result.GoogleClickIds["gclid"]);
+        Assert.Equal("play_install_referrer", result.Source);
+        Assert.Equal(0, huawei.Reads);
+
+        // Google Ads kimliği yalnız Play bağlamında anlamlıdır.
+        Assert.Null(HuaweiInstallReferrer.Parse("gclid=Cj0K_hw_1"));
+        Assert.Empty(HuaweiInstallReferrer.Parse("fr_click=clk_hw&gclid=Cj0K_hw_1").GoogleClickIds);
+    }
+
     [Theory]
     [InlineData(null)]
     [InlineData("")]
@@ -363,6 +377,77 @@ public class FraudSignalsClientTests : IDisposable
         realClient.StartAttribution(new FakeReferrer());
         Assert.False(Assert.Single(SentEvents(realClient, realTransport)).GetProperty("properties").TryGetProperty("device_emulator", out _));
         Assert.Equal(1, real.Reads);
+    }
+
+    [Theory]
+    [InlineData("Android", "Android OS 14 / API-34 (UP1A.231005.007/eng.build)", "android", "14")]
+    [InlineData("IPhonePlayer", "iOS 17.4.1", "ios", "17.4.1")]
+    [InlineData("IPhonePlayer", "iPadOS 18.0", "ios", "18.0")]
+    [InlineData("IPhonePlayer", "iPhone OS 12.1.4", "ios", "12.1.4")]
+    [InlineData("tvOS", "tvOS 17.2", "tvos", "17.2")]
+    [InlineData("VisionOS", "visionOS 2.1", "visionos", "2.1")]
+    [InlineData("OSXPlayer", "Mac OS X 14.4.1", "macos", "14.4.1")]
+    [InlineData("WindowsPlayer", "Windows 11  (10.0.22631) 64bit", "windows", "11")]
+    [InlineData("WindowsEditor", "Windows 10  (10.0.19045) 64bit", "windows", "10")]
+    [InlineData("LinuxPlayer", "Linux 6.5 Ubuntu 22.04 64bit", "linux", "6.5")]
+    [InlineData("WebGLPlayer", "", "webgl", null)]
+    [InlineData("PS5", "PlayStation 5", "playstation", "5")]
+    [InlineData("GameCoreXboxSeries", "", "xbox", null)]
+    [InlineData("Switch", null, "switch", null)]
+    // Listede olmayan platform adı uydurma bir eşlemeye girmez: motorun adı küçük harfle bildirilir.
+    [InlineData("Stadia", "Linux", "stadia", null)]
+    [InlineData("Bilinmeyen Platform", "x", null, null)]
+    [InlineData("", "", null, null)]
+    [InlineData(null, null, null, null)]
+    public void OperatingSystemComesFromUnityValues(string runtimePlatform, string operatingSystem, string name, string version)
+    {
+        var os = OperatingSystemInfo.FromUnity(runtimePlatform, operatingSystem);
+        Assert.Equal(name, os.Name);
+        Assert.Equal(version, os.Version);
+    }
+
+    [Fact]
+    public void OperatingSystemRejectsValuesTheServerWouldReject()
+    {
+        Assert.Null(new OperatingSystemInfo("<script>", "14").Name);
+        Assert.Null(new OperatingSystemInfo(new string('a', 33), "14").Name);
+        Assert.Null(new OperatingSystemInfo("android", "surum; drop table").Version);
+        Assert.Null(new OperatingSystemInfo("android", new string('1', 33)).Version);
+        Assert.Equal("android", new OperatingSystemInfo("  Android ", " 14 ").Name);
+        Assert.Equal("14", new OperatingSystemInfo("  Android ", " 14 ").Version);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void FirstOpenReportsOperatingSystemRegardlessOfAdvertisingConsent(bool advertising)
+    {
+        var transport = new FakeTransport();
+        var client = Make(transport, new Consent(true, advertising), o => o.OperatingSystem = OperatingSystemInfo.FromUnity("Android", "Android OS 14 / API-34 (UP1A)"));
+        client.StartAttribution(new FakeReferrer());
+        client.Track("purchase", new Dictionary<string, object> { ["value"] = 1 });
+        var events = SentEvents(client, transport);
+        Assert.Equal("app_first_open", events[0].GetProperty("event_name").GetString());
+        Assert.Equal("unity", events[0].GetProperty("platform").GetString());
+        Assert.Equal("android", events[0].GetProperty("properties").GetProperty("os_name").GetString());
+        Assert.Equal("14", events[0].GetProperty("properties").GetProperty("os_version").GetString());
+        // Yalnız ilk açılışta: sonraki olaylara eklenmez.
+        Assert.False(events[1].GetProperty("properties").TryGetProperty("os_name", out _));
+        Assert.False(events[1].GetProperty("properties").TryGetProperty("os_version", out _));
+
+        // Masaüstü ve konsolda gerçek değer bildirilir; sürüm okunamadıysa yalnız ad gider.
+        var consoleTransport = new FakeTransport();
+        var console = Make(consoleTransport, new Consent(true, advertising), o => o.OperatingSystem = OperatingSystemInfo.FromUnity("GameCoreXboxSeries", ""));
+        console.StartAttribution(new FakeReferrer());
+        var consoleProps = Assert.Single(SentEvents(console, consoleTransport)).GetProperty("properties");
+        Assert.Equal("xbox", consoleProps.GetProperty("os_name").GetString());
+        Assert.False(consoleProps.TryGetProperty("os_version", out _));
+
+        // Kaynak verilmemiş (çekirdeği Unity katmanı olmadan kullanan uygulama): alan yok.
+        var bareTransport = new FakeTransport();
+        var bare = Make(bareTransport, new Consent(true, advertising));
+        bare.StartAttribution(new FakeReferrer());
+        Assert.False(Assert.Single(SentEvents(bare, bareTransport)).GetProperty("properties").TryGetProperty("os_name", out _));
     }
 
     [Fact]

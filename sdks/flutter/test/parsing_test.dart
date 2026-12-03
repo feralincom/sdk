@@ -92,6 +92,100 @@ void main() {
     });
     expect(params.frClick, 'c1');
     expect(params.utm, {'utm_source': 'y ı'});
+    expect(params.googleClickIds, isEmpty);
+  });
+
+  test('Google tıklama kimlikleri yalnız istenirse ve desene uyarsa okunur', () {
+    final raw =
+        'gclid=abc&gbraid=${'a' * 513}&wbraid=w%20b%20c%20d&gclid=sonraki_gecerli';
+    expect(
+      AttributionParams.parseQuery('gclid=gizli_1234').isEmpty,
+      isTrue,
+      reason: 'varsayılan ayrıştırıcı (derin bağlantı, AppGallery) okumaz',
+    );
+    expect(
+      DeepLink.parse(
+        'https://go.example.com/a?gclid=gizli_1234',
+      )!.params.isEmpty,
+      isTrue,
+    );
+    final params = AttributionParams.parseQuery(raw, googleClickIds: true);
+    expect(params.googleClickIds, isEmpty);
+    expect(params.isEmpty, isTrue);
+
+    final first = AttributionParams.parseQuery(
+      'gclid=&gclid=ikinci_deger&wbraid=WB-1.2_3~',
+      googleClickIds: true,
+    );
+    expect(first.googleClickIds, {'wbraid': 'WB-1.2_3~'});
+    expect(
+      AttributionParams.parseQuery(
+        'gbraid=${'b' * 512}',
+        googleClickIds: true,
+      ).googleClickIds['gbraid'],
+      hasLength(512),
+    );
+
+    final target = <String, Object?>{};
+    AttributionParams.parseQuery(
+      'gclid=Cj0K_abc&utm_source=google',
+      googleClickIds: true,
+    ).writeTo(target);
+    expect(target, {'utm_source': 'google', 'gclid': 'Cj0K_abc'});
+  });
+
+  test('Google tıklama kimliği organik varsayılanı kanıt yapar', () {
+    final params = AttributionParams.fromMap({
+      'utm_source': '(not set)',
+      'utm_medium': 'organic',
+      'gclid': 'Cj0K_abc',
+    }, googleClickIds: true);
+    expect(params.isEmpty, isFalse);
+    expect(params.isPlayOrganicDefault, isFalse);
+    expect(params.googleClickIds, {'gclid': 'Cj0K_abc'});
+    expect(
+      params.withSource(AttributionSource.huaweiInstallReferrer).googleClickIds,
+      {'gclid': 'Cj0K_abc'},
+    );
+  });
+
+  test('Install Referrer zamanları yalnız Google kimliğiyle ve rakam dizgisiyse eklenir', () {
+    final params = AttributionParams.fromMap({
+      'gclid': 'Cj0K_abc',
+      'referrer_click_ts': '1762160000',
+      'install_begin_ts': '1762160100',
+    }, googleClickIds: true);
+    final target = <String, Object?>{};
+    params.writeTo(target);
+    expect(target, {
+      'gclid': 'Cj0K_abc',
+      'referrer_click_ts': 1762160000,
+      'install_begin_ts': 1762160100,
+    });
+    expect(params.withoutDeepLinkPath().referrerTimestamps, {
+      'referrer_click_ts': 1762160000,
+      'install_begin_ts': 1762160100,
+    });
+    // Biçimsiz ve sıfır değer düşer; Google kimliği yoksa zaman hiç okunmaz; AppGallery okumasında (googleClickIds false) okunmaz.
+    final bad = AttributionParams.fromMap({
+      'gclid': 'Cj0K_abc',
+      'referrer_click_ts': '-5',
+      'install_begin_ts': '0',
+    }, googleClickIds: true);
+    expect(bad.referrerTimestamps, isEmpty);
+    final noId = <String, Object?>{};
+    AttributionParams.fromMap({
+      'fr_click': 'c1',
+      'referrer_click_ts': '1762160000',
+    }, googleClickIds: true).writeTo(noId);
+    expect(noId.containsKey('referrer_click_ts'), isFalse);
+    expect(
+      AttributionParams.fromMap({
+        'gclid': 'Cj0K_abc',
+        'referrer_click_ts': '1762160000',
+      }).referrerTimestamps,
+      isEmpty,
+    );
   });
 
   test('derin bağlantı temizlenir', () {

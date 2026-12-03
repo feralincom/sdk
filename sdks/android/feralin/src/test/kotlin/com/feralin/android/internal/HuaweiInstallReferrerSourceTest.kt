@@ -42,6 +42,24 @@ class HuaweiInstallReferrerSourceTest {
     }
 
     @Test
+    fun yalnizGoogleTiklamaKimligiTasiyanPlaySonucuKanittir() {
+        val google = AttributionParams(null, mapOf("utm_medium" to "organic"), googleClickIds = mapOf("gclid" to "Cj0K_abc"))
+        var asked = 0
+        var result: AttributionParams? = null
+        StoreReferrerChain({ it(google) }, { asked++; null }).read { result = it }
+        assertSame(google, result)
+        assertEquals(0, asked)
+    }
+
+    @Test
+    fun appGalleryReferrerindekiGclidOkunmaz() {
+        // Google Ads kimliği yalnız Play bağlamında anlamlıdır.
+        assertNull(HuaweiInstallReferrerSource { "gclid=Cj0K_abc_123" }.read())
+        val params = HuaweiInstallReferrerSource { "fr_click=clk_hw&gclid=Cj0K_abc_123" }.read()
+        assertEquals(emptyMap<String, String>(), params?.googleClickIds)
+    }
+
+    @Test
     fun playKanitVermezseHuaweiOkunur() {
         val huawei = AttributionParams("clk_hw", emptyMap(), source = AttributionSource.HUAWEI_INSTALL_REFERRER)
         val organic = AttributionParams(null, mapOf("utm_source" to "google-play", "utm_medium" to "organic"))

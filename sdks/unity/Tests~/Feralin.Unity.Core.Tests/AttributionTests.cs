@@ -61,6 +61,35 @@ public class AttributionParamsTests
         Assert.Equal(organic, AttributionParams.ParseQuery(query).IsPlayOrganicDefault);
     }
 
+    [Fact]
+    public void GoogleClickIdsAreReadOnlyWhenRequestedAndValid()
+    {
+        Assert.True(AttributionParams.ParseQuery("gclid=gizli_1234").IsEmpty);
+        Assert.True(DeepLink.Parse("https://link.feralin.com/r/a?gclid=gizli_1234").Params.IsEmpty);
+
+        var bad = AttributionParams.ParseQuery("gclid=abc&gbraid=" + new string('a', 513) + "&wbraid=w%20b%20c%20d&gclid=sonraki_gecerli", true);
+        Assert.Empty(bad.GoogleClickIds);
+        Assert.True(bad.IsEmpty);
+
+        var first = AttributionParams.ParseQuery("gclid=&gclid=ikinci_deger&wbraid=WB-1.2_3~", true);
+        Assert.Equal(new Dictionary<string, string> { ["wbraid"] = "WB-1.2_3~" }, first.GoogleClickIds);
+        Assert.Equal(512, AttributionParams.ParseQuery("gbraid=" + new string('b', 512), true).GoogleClickIds["gbraid"].Length);
+
+        var target = new Dictionary<string, object>();
+        AttributionParams.ParseQuery("gclid=Cj0K_abc&utm_source=google", true).WriteTo(target);
+        Assert.Equal("Cj0K_abc", target["gclid"]);
+        Assert.Equal("google", target["utm_source"]);
+    }
+
+    [Fact]
+    public void GoogleClickIdMakesOrganicLookingReferrerEvidence()
+    {
+        var p = AttributionParams.ParseQuery("utm_source=(not set)&utm_medium=organic&gclid=Cj0K_abc", true);
+        Assert.False(p.IsEmpty);
+        Assert.False(p.IsPlayOrganicDefault);
+        Assert.Equal("Cj0K_abc", p.WithSource(AttributionSource.HuaweiInstallReferrer).GoogleClickIds["gclid"]);
+    }
+
     [Theory]
     [InlineData("fr_click=c1&fr_dl=/oyun/seviye/3", "/oyun/seviye/3")]
     [InlineData("fr_click=c1&fr_dl=/a?b=1", "/a?b=1")]
@@ -362,6 +391,83 @@ public class AttributionClientTests : IDisposable
         var props = Assert.Single(SentEvents(client, transport)).GetProperty("properties");
         Assert.Equal("none", props.GetProperty("attribution_source").GetString());
         Assert.False(props.TryGetProperty("utm_source", out _));
+    }
+
+    [Fact]
+    public void PlayReferrerGoogleClickIdsReachFirstOpen()
+    {
+        // Google Ads uygulama kampanyası: fr_click yok, organik görünümlü UTM olsa bile gclid kanıttır.
+        var transport = new FakeTransport();
+        var client = Make(transport, new Consent(true, true));
+        client.StartAttribution(new FakeReferrer { Referrer = "gclid=Cj0KCQiA_abc-1&utm_source=(not%20set)&utm_medium=organic&gbraid=0AAAAA_gb&wbraid=x&gclid=ikinci_1" });
+        var open = Assert.Single(SentEvents(client, transport));
+        Assert.Equal("app_first_open", open.GetProperty("event_name").GetString());
+        var props = open.GetProperty("properties");
+        Assert.Equal("play_install_referrer", props.GetProperty("attribution_source").GetString());
+        Assert.Equal("Cj0KCQiA_abc-1", props.GetProperty("gclid").GetString());
+        Assert.Equal("0AAAAA_gb", props.GetProperty("gbraid").GetString());
+        Assert.False(props.TryGetProperty("wbraid", out _));
+        Assert.False(props.TryGetProperty("fr_click", out _));
+        Assert.DoesNotContain("Cj0KCQiA_abc-1", string.Join("|", _logs));
+    }
+
+    [Fact]
+    public void WithdrawnAdvertisingConsentScrubsQueuedFirstOpen()
+    {
+        // Android EventJson.withoutAttribution ve Flutter withoutAttribution ile aynı kural: kuyrukta bekleyen ilk açılış sayılmaya devam
+        // eder, ama izin geri çekildiyse fr_click, UTM ve Google tıklama kimliği taşımaz; izin bloğu güncel karara çekilir.
+        var transport = new FakeTransport();
+        var client = Make(transport, new Consent(true, true));
+        client.StartAttribution(new FakeReferrer { Referrer = "fr_click=c_gizli_1&gclid=Cj0K_gizli_2&gbraid=0AAAA_gizli_3&utm_source=google" });
+        client.SetConsent(new Consent(true, false));
+        var open = Assert.Single(SentEvents(client, transport));
+        Assert.Equal("app_first_open", open.GetProperty("event_name").GetString());
+        var raw = open.GetRawText();
+        foreach (var secret in new[] { "c_gizli_1", "Cj0K_gizli_2", "0AAAA_gizli_3", "utm_source" })
+        {
+            Assert.DoesNotContain(secret, raw);
+        }
+        Assert.Equal("none", open.GetProperty("properties").GetProperty("attribution_source").GetString());
+        Assert.False(open.GetProperty("consent").GetProperty("advertising").GetBoolean());
+    }
+
+    [Fact]
+    public void WithoutAttributionDropsFollowUpAndKeepsOtherEvents()
+    {
+        var consent = new Dictionary<string, object> { ["analytics"] = true, ["advertising"] = false };
+        Assert.Null(AttributionParams.WithoutAttribution("{\"event_name\":\"deep_link_opened\",\"properties\":{\"consent_followup\":true,\"gclid\":\"Cj0K_x_1\"}}", consent));
+        Assert.Null(AttributionParams.WithoutAttribution("{bozuk", consent));
+        const string plain = "{\"event_name\":\"level_up\",\"properties\":{\"gclid\":\"uygulamanin\"}}";
+        Assert.Same(plain, AttributionParams.WithoutAttribution(plain, consent));
+        var custom = AttributionParams.WithoutAttribution("{\"event_name\":\"purchase\",\"properties\":{\"fr_click\":\"c1\",\"plan\":\"pro\"}}", consent);
+        Assert.Equal("{\"event_name\":\"purchase\",\"properties\":{\"plan\":\"pro\"}}", custom);
+    }
+
+    [Fact]
+    public void GoogleClickIdWithoutAdvertisingConsentIsNeverSent()
+    {
+        var transport = new FakeTransport();
+        var referrer = new FakeReferrer { Referrer = "gclid=Cj0K_gizli_1" };
+        var client = Make(transport, new Consent(true, false));
+        client.StartAttribution(referrer);
+        var open = Assert.Single(SentEvents(client, transport));
+        Assert.Equal(0, referrer.Reads);
+        Assert.DoesNotContain("Cj0K_gizli_1", open.GetRawText());
+    }
+
+    [Fact]
+    public void GoogleClickIdGivenLaterRidesOnFollowUpEvent()
+    {
+        var transport = new FakeTransport();
+        var client = Make(transport, new Consent(true, false));
+        client.StartAttribution(new FakeReferrer { Referrer = "gclid=Cj0K_sonra_1&utm_source=google-play&utm_medium=organic" });
+        client.SetConsent(new Consent(true, true));
+        var events = SentEvents(client, transport);
+        Assert.Equal(new[] { "app_first_open", "deep_link_opened" }, events.Select(e => e.GetProperty("event_name").GetString()));
+        var followUp = events[1].GetProperty("properties");
+        Assert.True(followUp.GetProperty("consent_followup").GetBoolean());
+        Assert.Equal("play_install_referrer", followUp.GetProperty("attribution_source").GetString());
+        Assert.Equal("Cj0K_sonra_1", followUp.GetProperty("gclid").GetString());
     }
 
     [Fact]

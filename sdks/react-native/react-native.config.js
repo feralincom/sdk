@@ -1,8 +1,8 @@
-// Autolinking: Android köprüsü bağlanır. iOS kapalıdır, çünkü Swift SDK yoktur (BLOCKED_EXTERNAL: macOS ve Xcode gerekir).
+// Autolinking: Android köprüsü aşağıdaki paketle, iOS köprüsü paket kökündeki feralin-react-native.podspec ile bağlanır.
 module.exports = {
   dependency: {
     platforms: {
-      ios: null,
+      ios: {},
       android: {
         sourceDir: "./android",
         packageImportPath: "import com.feralin.reactnative.FeralinReactPackage;",

@@ -13,6 +13,7 @@ final class Events {
     static final int MAX_EVENT_NAME_LENGTH = 100;
     static final int MAX_PROPERTIES = 100;
     static final int MAX_IDENTIFIER_LENGTH = 128;
+    static final String SYSTEM_EVENT_PREFIX = "fr_";
     static final String ATTRIBUTION_CLICK_PROPERTY = "fr_click";
 
     private static final Pattern EVENT_NAME = Pattern.compile("[a-z][a-z0-9_]*");

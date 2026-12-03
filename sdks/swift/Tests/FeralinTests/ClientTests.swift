@@ -95,6 +95,30 @@ final class ClientTests: XCTestCase {
         XCTAssertEqual(consent["advertising"] as? Bool, false)
     }
 
+    /// Sarmalayıcı olayı kendi adını taşır; işletim sistemine bağlı davranış (devam kodu yalnız iOS'ta) değişmez.
+    func testWrapperPlatformIsEventPlatformOnly() async throws {
+        for wrapper in [SDKIdentity.WrapperPlatform.cordova, .capacitor] {
+            let transport = FakeTransport([.respond(202, "{\"accepted\":2,\"rejected\":0}", [:]), .respond(404, "{}", [:])])
+            let client = try makeClient(
+                transport: transport,
+                consent: Consent(analytics: true, advertising: true),
+                attribution: AttributionConfiguration(apiURL: "https://api.example.test", projectID: "00000000-0000-0000-0000-000000000001"),
+                platform: "ios",
+                sdk: SDKIdentity(name: "sarmalayici", version: "0.1.0", platform: wrapper)
+            )
+            try await client.trackFirstOpen()
+            try await client.track("signup")
+            _ = try await client.flush()
+            let events = try transport.events(0)
+            XCTAssertEqual(events.map { $0["platform"] as? String }, [wrapper.rawValue, wrapper.rawValue])
+            XCTAssertEqual((events[0]["properties"] as? [String: Any])?["os_name"] as? String, FeralinInstallSource.osName)
+            XCTAssertEqual((events[0]["sdk"] as? [String: Any])?["name"] as? String, "sarmalayici")
+            let redemption = await client.redeemContinuityCode("ABCDEFGH")
+            if case .notSupported = redemption { XCTFail("iOS'taki sarmalayıcı devam kodunu kullanabilmeli") }
+        }
+        XCTAssertNil(SDKIdentity.swift.platform)
+    }
+
     func testIdempotencyKeyMatchesOtherSDKs() {
         XCTAssertEqual(Wire.idempotencyKey(for: ["01JC0000000000000000000002", "01JC0000000000000000000001"]), "8f95d6b736d56c98-2")
     }

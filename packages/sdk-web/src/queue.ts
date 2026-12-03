@@ -25,6 +25,17 @@ export function defaultStorage(): QueueStorage {
   return new MemoryStorage();
 }
 
+/** Olayların özelliklerinden verilen anahtarları siler; en az bir olay değiştiyse true döner. */
+export function stripProperties(events: UtpEvent[], keys: readonly string[]): boolean {
+  let changed = false;
+  for (const e of events) {
+    for (const key of keys) {
+      if (e.properties && key in e.properties) { delete e.properties[key]; changed = true; }
+    }
+  }
+  return changed;
+}
+
 /**
  * Depo kuyruğun tek gerçek kaynağıdır: her işlem (push, ack, clear, peek, size) önce depoyu okur, sonra değiştirir ve yazar.
  * Aynı origin'deki birden çok sekme aynı anahtarı paylaşır; bellekteki kopya "son yazan kazanır" diye diğer sekmenin gönderilmemiş
@@ -51,6 +62,11 @@ export class EventQueue {
     this.write(this.read().filter((e) => !set.has(e.event_id)));
   }
   clear() { this.write([]); }
+  /** Bekleyen olaylardan verilen özellikleri siler; değişen yoksa depoya yazılmaz. */
+  strip(keys: readonly string[]) {
+    const items = this.read();
+    if (stripProperties(items, keys)) this.write(items);
+  }
   private read(): UtpEvent[] {
     try {
       const raw = this.storage.get(this.key);

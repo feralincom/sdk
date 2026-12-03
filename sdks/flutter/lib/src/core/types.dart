@@ -53,6 +53,10 @@ class FeralinConfig {
     this.installCode,
     this.metaAppId,
     this.signingKey,
+    this.childDirected = false,
+    this.consentMaxAgeDays,
+    this.collectAdvertisingId = false,
+    this.advertisingIdProvider,
   });
 
   /// Public proje anahtarı; yalnız `x-feralin-project-key` başlığında taşınır.
@@ -109,6 +113,25 @@ class FeralinConfig {
   /// sürüm başına ayrı anahtar üretip eskisini panelden iptal edebilirsiniz.
   final SigningKey? signingKey;
 
+  /// Çocuklara yönelik uygulama (COPPA ve benzeri kurallar). `true` ise reklam ölçümü ve kişiselleştirme izni uygulama ne verirse versin
+  /// kapalı sayılır: mağaza yönlendiricileri, reklam kimliği ve tıklama kimliği kullanılmaz, olaylar reklam izni kapalı gider. Panelde
+  /// projenin "Çocuklara yönelik uygulama" ayarı ayrıca açılmalıdır.
+  final bool childDirected;
+
+  /// Reklam ölçümü izninin geçerlilik süresi (gün, 1…3650). Verilirse izin bu süreden eskiyse yeniden sorulana kadar verilmemiş sayılır
+  /// (`FeralinStatus.advertisingConsentExpired`); kullanıcı yeniden onaylayınca `Feralin.confirmAdvertisingConsent()` çağrılır.
+  final int? consentMaxAgeDays;
+
+  /// Reklam kimliğini topla. Varsayılan `false`: kimlik hiç okunmaz. `true` ise yalnız reklam ölçümü izni açıkken ve [childDirected]
+  /// kapalıyken, ilk açılışta bir kez okunur. Android'de yerel eklenti Google reklam kimliğini okur: uygulama
+  /// `com.google.android.gms:play-services-ads-identifier` kütüphanesini ve `com.google.android.gms.permission.AD_ID` iznini kendisi
+  /// ekler; kullanıcı reklam kişiselleştirmeyi kapattıysa kimlik gitmez. iOS'ta SDK AdSupport'a bağlanmaz: [advertisingIdProvider] verilir.
+  final bool collectAdvertisingId;
+
+  /// Reklam kimliğini uygulamanın kendisi okuyorsa (iOS'ta ATT izni `authorized` olduktan sonra IDFA) verilen okuyucu. Yalnız
+  /// [collectAdvertisingId] açıkken ve aynı izin koşullarıyla çağrılır; UUID olmayan ve sıfırlanmış değer gönderilmez.
+  final Future<String?> Function()? advertisingIdProvider;
+
   /// Hata mesajı döner; geçerliyse `null`. Mesajda anahtar değeri bulunmaz.
   String? validationError() {
     if (projectKey.trim().isEmpty) return 'projectKey zorunlu';
@@ -126,8 +149,25 @@ class FeralinConfig {
             attribution.projectId.trim().isEmpty)) {
       return 'attribution.apiUrl http(s) ve projectId dolu olmalı';
     }
+    final maxAge = consentMaxAgeDays;
+    if (maxAge != null && (maxAge < 1 || maxAge > 3650)) {
+      return 'consentMaxAgeDays 1-3650 olmalı';
+    }
     return signingKey?.validationError();
   }
+}
+
+/// Reklam ağı eşleşmesi için düz e-posta/telefon (`Feralin.identify(userId, userData: ...)`). Değer cihazda normalize edilip SHA-256 ile
+/// özetlenir ve atılır: kuyruğa, diske, loga ve ağa yazılmaz. Telefon ülke koduyla (`+90…`) verilmelidir.
+class UserData {
+  const UserData({this.email, this.phone});
+
+  final String? email;
+  final String? phone;
+
+  /// Düz değer loglara ve hata dökümlerine düşmesin.
+  @override
+  String toString() => 'UserData';
 }
 
 /// SDK imza anahtarı: [id] panelde görünen kimlik (`sgn_…`), [secret] üretildiği anda bir kez gösterilen değer (`fsk_…`).
@@ -185,6 +225,7 @@ class FeralinStatus {
     required this.version,
     required this.queued,
     this.consent,
+    this.advertisingConsentExpired = false,
     this.anonymousId,
     this.sessionId,
     this.userId,
@@ -194,7 +235,12 @@ class FeralinStatus {
   final String sdk;
   final String version;
   final int queued;
+
+  /// Kullanılan izin: çocuk kipi ve izin süresi uygulanmış değer.
   final Consent? consent;
+
+  /// Reklam ölçümü izninin süresi doldu; uygulama kullanıcıya yeniden sormalı.
+  final bool advertisingConsentExpired;
   final String? anonymousId;
   final String? sessionId;
   final String? userId;

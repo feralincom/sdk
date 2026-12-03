@@ -302,10 +302,21 @@ function createFeralin(exec) {
       return call('screen', [name, sanitizeProperties(properties)], null, eventIdOrNull);
     },
 
-    /** Uygulamanın kendi opak kullanıcı kimliği (1-128 karakter). E-posta ya da telefon vermeyin. */
-    identify: function (userId) {
+    /**
+     * Uygulamanın kendi opak kullanıcı kimliği (1-128 karakter). `userId` olarak e-posta ya da telefon vermeyin. `userData`
+     * (`{ email, phone }`) isteğe bağlıdır: değer yerel çekirdekte özetlenir ve yalnız özet, reklam ölçümü izni açıkken olaylara
+     * `fr_user_data` olarak eklenir; izin yoksa ya da `childDirected` açıksa hiçbir şey üretilmez (izin gelince yeniden çağırın).
+     */
+    identify: function (userId, userData) {
       if (typeof userId !== 'string' || userId.length < 1 || userId.length > 128) return Promise.resolve(false);
-      return call('identify', [userId], false, function (value) { return value === undefined ? false : asBoolean(value); });
+      var args = [userId];
+      if (isObject(userData)) {
+        var data = {};
+        if (typeof userData.email === 'string') data.email = userData.email;
+        if (typeof userData.phone === 'string') data.phone = userData.phone;
+        args.push(data);
+      }
+      return call('identify', args, false, function (value) { return value === undefined ? false : asBoolean(value); });
     },
 
     /** Çıkış: kullanıcı kimliği ve global özellikler silinir, oturum ve kurulum kimliği yenilenir. */
@@ -412,6 +423,16 @@ function createFeralin(exec) {
     setPushToken: function (token) {
       if (typeof token !== 'string' || token.length < 20 || token.length > 4096) return Promise.resolve(null);
       return call('setPushToken', [token], null, eventIdOrNull);
+    },
+
+    /** Push bildirimine dokunarak açılış (`fr_push_open`): yalnız `utm_*` ve `fr_push_id` alanları taşınır. */
+    trackPushOpen: function (data) {
+      if (!isObject(data)) return Promise.resolve(null);
+      var strings = {};
+      Object.keys(data).forEach(function (key) {
+        if (typeof data[key] === 'string') strings[key] = data[key];
+      });
+      return call('trackPushOpen', [strings], null, eventIdOrNull);
     },
 
     isUninstallCheck: isUninstallCheck,

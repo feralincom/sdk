@@ -109,3 +109,12 @@ node sdks/unreal/tests/run.mjs
 Sırayla: `FeralinWire.hpp` kopya denetimi, eklenti tanımı ve sürüm tutarlılığı, saf tel biçimi testleri, oyun sözleşmeleri ve şifreli kuyruk (Unity vektörleri), taklit başlıklarla alt sistem akışı. `sdks/cpp/include/feralin/wire.hpp` değiştiyse dosyayı `Feralin/Source/Feralin/Private/FeralinWire.hpp` üzerine kopyalayın. Vektörler `tests/vectors/sdk_vectors.json` dosyasındadır ve Unity çekirdeğinden üretilmiştir.
 
 Gerçek UE doğrulaması için gerekenler: Unreal Engine 5 kurulu makine; bir oyun projesinde `Plugins/Feralin`; `RunUAT BuildPlugin` ile derleme; Editor'de Blueprint düğümlerinin görünmesi; gerçek toplayıcıya olay gönderip `collect_outbox` satırında `platform=unreal` görmek; Android ve iOS cihazda köprülerin denenmesi.
+
+## İşletim sistemi bildirimi (reklam ağına uygulama olayı)
+
+Unreal olayının `platform` değeri `unreal`dır ve işletim sistemini söylemez. Eklenti ilk açılış olayına (`app_first_open`) `os_name`
+ve `os_version` ekler (`FPlatformMisc::GetOSVersion()`); sunucu reklam ağına (Meta, TikTok, Snap, Pinterest) uygulama olayını yalnız
+`os_name` değeri `android` ya da `ios` olan kurulumdan gönderir. İlk açılış olayı bugün yalnız Android'de üretilir: iOS ve masaüstü
+kurulumu işletim sistemini bildirmez ve o kurulumların olayı reklam ağına gitmez. Eşlediğiniz olaya `os_name` ve `os_version`
+özelliklerini kendiniz ekleyebilirsiniz (sunucu olayın kendi değerini önce okur). Gerçek Unreal Engine ile derlenmedi, cihazda ve gerçek
+reklam hesabıyla denenmedi.

@@ -15,9 +15,11 @@ import 'src/core/error_event.dart';
 import 'src/core/event_json.dart';
 import 'src/core/event_store.dart';
 import 'src/core/profile.dart';
+import 'src/core/push.dart';
 import 'src/core/revenue_event.dart';
 import 'src/core/short_links.dart';
 import 'src/core/signal_events.dart';
+import 'src/core/tracked_links.dart';
 import 'src/core/transport.dart';
 import 'src/core/types.dart';
 import 'src/platform_bridge.dart';
@@ -95,6 +97,8 @@ abstract final class Feralin {
       metaReferrer: bridge.metaInstallReferrer,
       installStore: bridge.installStore,
       emulator: bridge.isEmulator,
+      advertisingId: bridge.advertisingId,
+      osVersion: info.osVersion,
       appContext: () => AppContext(
         locale: PlatformDispatcher.instance.locale.toLanguageTag(),
         timezone: info.timezone,
@@ -153,6 +157,12 @@ abstract final class Feralin {
   /// İzin kararını bildirir. `analytics=false`: kuyruk ve depodaki anonim kimlik silinir.
   static Future<void> setConsent(Consent consent) async {
     await _engine?.setConsent(consent);
+  }
+
+  /// Kullanıcı reklam ölçümü iznini yeniden onayladı (izin süresi dolduktan sonra yeniden soruldu): izin zamanı yenilenir.
+  /// `FeralinConfig.consentMaxAgeDays` verilmemişse etkisizdir.
+  static Future<void> confirmAdvertisingConsent() async {
+    await _engine?.confirmAdvertisingConsent();
   }
 
   /// `setConsent(Consent(analytics: false))` ile aynıdır.
@@ -324,8 +334,14 @@ abstract final class Feralin {
     };
   }
 
-  /// Uygulamanın kendi kullanıcı kimliği (≤128 karakter). E-posta veya telefon gibi PII verilmemelidir.
-  static void identify(String userId) => _engine?.identify(userId);
+  /// Uygulamanın kendi kullanıcı kimliği (≤128 karakter). [userId] olarak e-posta veya telefon gibi PII verilmemelidir.
+  ///
+  /// [userData] isteğe bağlıdır: e-posta/telefon cihazda özetlenir ve yalnız özet, `fr_` sistem olayları dışındaki olaylara
+  /// `fr_user_data` olarak eklenir. Yalnız reklam ölçümü izni açıkken çalışır; izin yoksa, izin süresi dolduysa ya da `childDirected`
+  /// açıksa hiçbir şey üretilmez (izin sonradan verilirse yeniden çağrılmalıdır). Özet bellekte tutulur; izin geri çekilince, kullanıcı
+  /// değişince ve [reset] ile silinir.
+  static void identify(String userId, {UserData? userData}) =>
+      _engine?.identify(userId, userData: userData);
 
   /// Kullanıcıyı bir gruba (hesap, ekip, kuruluş) bağlar: `fr_group` olayı, `group_id` ve temizlenmiş özellikler. Grup kimliği 1-128
   /// karakter olmalı, `@` ve kontrol karakteri içermemelidir; uymazsa olay üretilmez ve `null` döner. Toplayıcı yalnız projenin izin
@@ -389,6 +405,36 @@ abstract final class Feralin {
       );
     } on Object {
       return fallback;
+    }
+  }
+
+  /// Push belirtecini bildirir (kaldırma ölçümü): `fr_push_token` olayı. Android'de FCM kayıt belirteci, iOS'ta APNs cihaz belirtecinin
+  /// onaltılı dizgisi verilir (20-4096 karakter; harf, rakam ve `: _ - . =`). Belirteç her yenilendiğinde ve uygulama açılışında çağrılır;
+  /// aynı belirteç aynı süreçte ikinci kez gönderilmez. Panelde kaldırma ölçümü açık değilse sunucu belirteci saklamaz.
+  /// Olay kimliği döner; belirteç geçersizse, yinelenmişse, izin yoksa ya da SDK kapalıysa `null`.
+  static String? setPushToken(String token) => _engine?.setPushToken(token);
+
+  /// Gelen bildirim Feralin'in kaldırma ölçümü bildirimi mi (`fr_uninstall_check == '1'`)? `true` ise uygulama iletiyi yok saymalıdır:
+  /// içeriksiz, sessiz bildirimdir. SDK başlatılmadan da çalışır.
+  static bool isUninstallCheck(Map<Object?, Object?> data) =>
+      isUninstallCheckData(data);
+
+  /// Push bildirimine dokunarak açılışı bildirir (`fr_push_open`). Bildirim verisinden yalnız `utm_source`, `utm_medium`, `utm_campaign`,
+  /// `utm_term`, `utm_content` ve `fr_push_id` (`push_id` olarak) taşınır; değer dizge, kırpıldıktan sonra 1-128 karakter olmalıdır.
+  /// `utm_medium` yoksa `push` yazılır. Kaldırma ölçümü bildirimi açılış sayılmaz. Bildirimdeki Feralin linki ayrıca [handleDeepLink]
+  /// ya da [handleShortLink] ile işlenir. Olay kimliği ya da `null` döner.
+  static String? trackPushOpen(Map<String, Object?> data) =>
+      _engine?.trackPushOpen(data);
+
+  /// E-posta servis sağlayıcısının tıklama izleme adresini (SendGrid, Iterable, Braze, Klaviyo…) Feralin kısa linkine çözer; dönen adres
+  /// [handleShortLink] ya da [handleDeepLink] ile işlenir. Yönlendirmeler izlenmeden en çok dört adım okunur, yalnız https adres izlenir;
+  /// çözülemezse o ana kadar varılan adres (ilk adımda özgün adres) döner. Olay üretmez, izin gerektirmez ve SDK başlatılmadan da çalışır.
+  /// ESP bu isteği tıklama olarak kaydeder.
+  static Future<String> resolveTrackedLink(String url) async {
+    try {
+      return await TrackedLinkResolver().resolve(url);
+    } on Object {
+      return url;
     }
   }
 

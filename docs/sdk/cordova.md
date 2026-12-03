@@ -51,8 +51,13 @@ document.addEventListener("deviceready", async () => {
 ```
 
 ```js
+await Feralin.identify("kullanici_42", { email: girisEpostasi, phone: "+905551112233" });
+```
+
+```js
 Feralin.setPushToken(token);                 // Android: FCM kayıt belirteci; iOS: APNs belirtecinin onaltılı yazımı
 if (Feralin.isUninstallCheck(message.data)) return; // Feralin'in sessiz bildirimi: kullanıcıya göstermeyin
+Feralin.trackPushOpen(message.data);         // bildirime dokunarak açılış (fr_push_open)
 ```
 
 ## Yetenekler
@@ -62,7 +67,7 @@ if (Feralin.isUninstallCheck(message.data)) return; // Feralin'in sessiz bildiri
 | event | PARTIAL (track, screen; JS birim testli, Android köprüsü javac ile derlendi, iOS ortak köprüsü Linux XCTest ile sınandı; cihazda koşmadı) |
 | batch | PARTIAL (yerel çekirdeklerin kalıcı kuyruğu; JS tarafında kuyruk yok; cihazda koşmadı) |
 | consent | PARTIAL (setConsent, optOut; iOS'ta izin verilmezse analitik kapalı sayılır; cihazda koşmadı) |
-| identity | PARTIAL (identify, reset, group, setUserProperties, setGlobalProperties, installIdentifier; cihazda koşmadı) |
+| identity | PARTIAL (identify, açık izinli e-posta/telefon özeti (fr_user_data; yalnız reklam ölçümü izniyle, düz değer kuyruğa girmez; Web ve Node ile ortak vektörler), reset, group, setUserProperties, setGlobalProperties, installIdentifier; cihazda koşmadı) |
 | attribution | PARTIAL (Android çekirdeği ilk açılışı Play referrer ve kurulum mağazasıyla otomatik üretir; iOS trackFirstOpen kurulum başına bir kez, iOS 17.4+ install_store; cihazda koşmadı) |
 | deeplink | PARTIAL (Android onNewIntent otomatik, handleShortLink, consumeDeferredDeepLink; iOS handleUniversalLink elle, ertelenmiş bağlantı attribution yapılandırmasıyla; cihazda koşmadı) |
 | revenue | PARTIAL (trackRevenue → feralin_purchase istemci beyanı, Web ve Android ile aynı kurallar; verified yalnız sunucuda) |
@@ -76,9 +81,9 @@ if (Feralin.isUninstallCheck(message.data)) return; // Feralin'in sessiz bildiri
 |---|---|---|
 | source | PARTIAL | JS yüzü, tip bildirimleri, Android Java köprüsü, iOS Swift Package köprüsü yazıldı. iOS Cordova sarmalayıcısı (FeralinCordovaPlugin.swift) derlenmedi: Mac ve Xcode gerekir (BLOCKED_EXTERNAL). |
 | build | PARTIAL | 19 Kasım 2026: scripts/vendor.mjs Android çekirdeğini derleyip AAR'ı ve Swift çekirdeğini kopyaladı; FeralinPlugin.java javac ile cordova-android 14.0.1 çerçeve kaynağına, Android 36 android.jar ve gerçek Feralin AAR'ına karşı derlendi; ortak iOS köprüsü (FeralinBridge.swift) Swift 6.4.2 ile Linux'ta derlendi. Gerçek Cordova uygulamasında Gradle ve Xcode derlemesi yapılmadı. |
-| test | PASS | node --test 18/18 (sahte cordova/exec; eylem adları Java ve Swift köprüsüyle, FeralinConfig alan sırası Types.kt ile karşılaştırılır); tsc --noEmit geçti; scripts/check-ios-bridge.sh 7/7 XCTest (Linux, Swift 6.4.2). Android ve iOS köprüleri cihazda sınanmadı. |
+| test | PASS | node --test 20/20 (3 Aralık 2026; sahte cordova/exec; eylem adları Java ve Swift köprüsüyle, FeralinConfig alan sırası Types.kt ile karşılaştırılır); tsc --noEmit geçti; scripts/check-ios-bridge.sh 8/8 XCTest (Linux, Swift 6.4.2; kuyruktaki olayın platform değeri dahil). Android ve iOS köprüleri cihazda sınanmadı. |
 | registry | BLOCKED_EXTERNAL | Yayın yapılmadı; site sahibinin onayı gerekir. |
 | clean_install | NOT_RUN | cordova plugin add ile boş Cordova uygulamasına kurulum denenmedi. |
-| event_receipt | NOT_RUN | Emülatör, iPhone ve gerçek toplayıcı ile denenmedi. Android'de olaylar platform=android, sdk=feralin-android gider (çekirdek SdkWrapper yalnız react_native kabul eder). |
+| event_receipt | NOT_RUN | Emülatör, iPhone ve gerçek toplayıcı ile denenmedi. Olaylar Android'de ve iOS'ta platform=cordova, sdk=cordova-plugin-feralin gider; işletim sistemi ilk açılıştaki os_name ile bildirilir (çekirdek birim testli). |
 | documentation | PASS | docs/sdk/cordova.md: kurulum ve kullanım kod blokları README'den, yetenek ve zincir durumu yetenek dosyasından üretilir (scripts/sdk-dry-run/docs.mjs); registry yayını ve Super Admin kanıtı ayrı halkadır. |
 | super_admin_proof | NOT_STARTED |  |

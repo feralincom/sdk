@@ -21,9 +21,17 @@ export type {
   EconomyOptions,
   LevelOptions,
   UncaughtErrorOptions,
+  TrackingAuthorizationStatus,
+  ConversionOutcome,
+  ConversionValueInput,
+  ConversionUpdate,
+  UserData,
+  FirstOpenOptions,
 } from "./core";
+export { isUninstallCheck } from "./core";
 
-// iOS'ta modül yoktur: SDK kapalı kalır, uygulama düşmez, getStatus nedeni bildirir (BLOCKED_EXTERNAL).
+// Yerel modül Android'de FeralinReactModule.kt, iOS'ta FeralinReactNative.swift'tir. Bağlanmamışsa SDK kapalı kalır, uygulama düşmez,
+// getStatus nedeni bildirir.
 const api = createFeralin(NativeModules.FeralinReactNative as NativeBridge | undefined, Platform.OS);
 
 /** İşlenmemiş Promise reddi izleyicisi: Hermes yerleşik izleyicisi, yoksa RN'in `promise` çok katmanlısı. Açılamazsa `false`. */

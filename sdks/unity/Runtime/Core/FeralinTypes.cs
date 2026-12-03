@@ -94,8 +94,9 @@ namespace Feralin.Unity
     /// <summary>Anlık durum (tanı amaçlı); anahtar içermez.</summary>
     public sealed class FeralinStatus
     {
-        internal FeralinStatus(int queued, long dropped, Consent consent, bool closed, TimeSpan backoff, string endpoint, bool persistent = false, string queueProtection = null, long errorsSuppressed = 0)
+        internal FeralinStatus(int queued, long dropped, Consent consent, bool closed, TimeSpan backoff, string endpoint, bool persistent = false, string queueProtection = null, long errorsSuppressed = 0, bool advertisingConsentExpired = false)
         {
+            AdvertisingConsentExpired = advertisingConsentExpired;
             Persistent = persistent;
             QueueProtection = queueProtection;
             ErrorsSuppressed = errorsSuppressed;
@@ -115,7 +116,9 @@ namespace Feralin.Unity
         public int Queued { get; }
         /// <summary>Kuyruk sınırı yüzünden atılan olay sayısı.</summary>
         public long Dropped { get; }
-        /// <summary>Geçerli izin.</summary>
+        /// <summary>Reklam ölçümü izninin süresi doldu (<see cref="FeralinOptions.ConsentMaxAgeDays"/>); oyun kullanıcıya yeniden sormalı.</summary>
+        public bool AdvertisingConsentExpired { get; }
+        /// <summary>Kullanılan izin: çocuk kipi ve izin süresi uygulanmış değer.</summary>
         public Consent Consent { get; }
         /// <summary>İstemci kapatıldı mı.</summary>
         public bool Closed { get; }
@@ -297,6 +300,12 @@ namespace Feralin.Unity
         /// </summary>
         public IEmulatorSource EmulatorSource { get; set; }
         /// <summary>
+        /// Kurulumun işletim sistemi ve sürümü (Unity katmanı <c>Application.platform</c> ve <c>SystemInfo.operatingSystem</c>
+        /// değerlerinden verir). İlk açılış olayına <c>os_name</c> ve <c>os_version</c> olarak eklenir; verilmezse alan eklenmez ve
+        /// sunucu bu kurulumun olaylarını reklam ağına uygulama olayı olarak gönderemez.
+        /// </summary>
+        public OperatingSystemInfo OperatingSystem { get; set; }
+        /// <summary>
         /// Huawei AppGallery kurulum yönlendiricisi okuyucusu (Unity katmanı Android'de verir). Play kanıt vermezse ve reklam ölçümü
         /// izni açıksa okunur; kanıt <c>attribution_source=huawei_install_referrer</c> ile gider.
         /// </summary>
@@ -311,6 +320,28 @@ namespace Feralin.Unity
         /// <c>Application.platform</c> değerinden verir). Yönlendirici hedefi buna göre seçer; cihaz modeli gönderilmez.
         /// </summary>
         public string ShortLinkDevice { get; set; } = "android";
+        /// <summary>
+        /// Çocuklara yönelik oyun (COPPA ve benzeri kurallar). <c>true</c> ise reklam ölçümü ve kişiselleştirme izni oyun ne verirse versin
+        /// kapalı sayılır: tıklama kimliği, mağaza yönlendiricileri, reklam kimliği ve e-posta/telefon özeti kullanılmaz. Panelde projenin
+        /// "Çocuklara yönelik uygulama" ayarı ayrıca açılmalıdır.
+        /// </summary>
+        public bool ChildDirected { get; set; }
+        /// <summary>
+        /// Reklam ölçümü izninin geçerlilik süresi (gün, 1…3650). Verilirse izin bu süreden eskiyse yeniden sorulana kadar verilmemiş sayılır
+        /// (<see cref="FeralinStatus.AdvertisingConsentExpired"/>); kullanıcı yeniden onaylayınca
+        /// <see cref="FeralinClient.ConfirmAdvertisingConsent"/> çağrılır. İzin anı <see cref="Store"/> içinde tutulur; depo yoksa süre yalnız
+        /// bu süreçte işler. Aralık dışı değer kurucuda yapılandırma hatasıdır.
+        /// </summary>
+        public int? ConsentMaxAgeDays { get; set; }
+        /// <summary>
+        /// Reklam kimliğini topla. Varsayılan <c>false</c>: kimlik hiç okunmaz. <c>true</c> ise yalnız reklam ölçümü izni açıkken ve
+        /// <see cref="ChildDirected"/> kapalıyken, ilk açılışta <see cref="AdvertisingIdSource"/> ile bir kez okunur.
+        /// </summary>
+        public bool CollectAdvertisingId { get; set; }
+        /// <summary>
+        /// Reklam kimliği okuyucusu (Unity katmanı Android'de verir; iOS'ta IDFA'yı oyun kendisi verir). Yoksa kimlik okunmaz.
+        /// </summary>
+        public IAdvertisingIdSource AdvertisingIdSource { get; set; }
     }
 
     /// <summary>

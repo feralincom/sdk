@@ -4,7 +4,10 @@ const MAX_UTM_LENGTH = 256;
 /** Feralin kısa link kodu: yönlendirici web hedefine ekler; kod kısa adreste zaten herkese açıktır, kişi ya da tıklama kimliği değildir. */
 const LINK_PARAM = "fr_link";
 const LINK_CODE = /^[a-z0-9][a-z0-9-]{2,63}$/;
-/** Reklam tıklama kimliği parametreleri (öncelik sırası). Yalnız TÜRÜ taşınır (fr_click_type), değer reklam kimliğidir ve gönderilmez. */
+/**
+ * Reklam tıklama kimliği parametreleri (öncelik sırası). Buradan yalnız TÜRÜ taşınır (fr_click_type): tür trafik kaynağını sınıflar ve
+ * analiz iznine bağlıdır. Değer reklam kimliğidir; yalnız açık reklam izniyle, `adclick.ts` üzerinden olaya girer.
+ */
 const CLICK_ID_PARAMS = ["gclid", "gbraid", "wbraid", "dclid", "msclkid", "ttclid", "li_fat_id", "twclid", "yclid", "epik", "sccid", "rdt_cid", "irclickid", "fbclid", "igshid", "gad_source"];
 
 function parse(raw: string): URL | null {
@@ -27,7 +30,8 @@ export function cleanPage(raw: string): { url?: string; utm: Record<string, stri
   }
   const link = u.searchParams.get(LINK_PARAM)?.trim();
   if (link && LINK_CODE.test(link)) utm[LINK_PARAM] = link;
-  const click = CLICK_ID_PARAMS.find((param) => u.searchParams.get(param)?.trim());
+  // Snap parametreyi `ScCid` yazar; tür adı `sccid` olarak kalır.
+  const click = CLICK_ID_PARAMS.find((param) => u.searchParams.get(param)?.trim()) ?? (u.searchParams.get("ScCid")?.trim() ? "sccid" : undefined);
   if (click) utm.fr_click_type = click;
   return { url: `${u.protocol}//${u.host}${u.pathname}`, utm };
 }

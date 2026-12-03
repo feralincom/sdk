@@ -109,6 +109,15 @@ export interface DeferredDeepLink {
   linkCode: string | null;
 }
 
+/**
+ * Reklam ağı eşleşmesi için düz e-posta/telefon (`identify(userId, userData)`). Değer yerel çekirdekte (web yedeğinde tarayıcıda) normalize
+ * edilip SHA-256 ile özetlenir ve atılır: kuyruğa, diske, loga ve ağa yazılmaz. Telefon ülke koduyla (`+90…`) verilmelidir.
+ */
+export interface UserData {
+  email?: string;
+  phone?: string;
+}
+
 export interface FeralinStatus {
   initialized: boolean;
   sdk: string;
@@ -129,7 +138,11 @@ export interface FeralinApi {
   optOut(): Promise<boolean>;
   track(name: string, properties?: Record<string, unknown>): Promise<string | null>;
   screen(name: string, properties?: Record<string, unknown>): Promise<string | null>;
-  identify(userId: string): Promise<boolean>;
+  /**
+   * Uygulamanın kendi opak kullanıcı kimliği. `userData` isteğe bağlıdır: yalnız reklam ölçümü izni açıkken özetlenir ve olaylara
+   * `fr_user_data` olarak eklenir; izin yoksa ya da `childDirected` açıksa hiçbir şey üretilmez (izin gelince yeniden çağırın).
+   */
+  identify(userId: string, userData?: UserData): Promise<boolean>;
   reset(): Promise<boolean>;
   group(groupId: string, traits?: Record<string, unknown>): Promise<string | null>;
   setUserProperties(properties: Record<string, unknown>): Promise<string | null>;
@@ -143,6 +156,8 @@ export interface FeralinApi {
   handleShortLink(url: string): Promise<LinkOpen>;
   consumeDeferredDeepLink(callback?: (link: DeferredDeepLink) => void): Promise<DeferredDeepLink>;
   setPushToken(token: string): Promise<string | null>;
+  /** Push bildirimine dokunarak açılış (`fr_push_open`): yalnız `utm_*` ve `fr_push_id` alanları taşınır. Web'de olay üretilmez. */
+  trackPushOpen(data: Record<string, unknown>): Promise<string | null>;
   /** Push iletisinin verisi (`data` / `userInfo`) Feralin kaldırma ölçümü bildirimi mi? `true` ise bildirimi göstermeyin. */
   isUninstallCheck(data: Record<string, unknown> | null | undefined): boolean;
   installIdentifier(): Promise<string | null>;
@@ -161,7 +176,7 @@ export interface NativeFeralin {
   setConsent(options: { consent: Consent }): Promise<{ ok?: boolean }>;
   track(options: { name: string; properties: Record<string, unknown> | null }): Promise<{ eventId?: string | null }>;
   screen(options: { name: string; properties: Record<string, unknown> | null }): Promise<{ eventId?: string | null }>;
-  identify(options: { userId: string }): Promise<{ ok?: boolean }>;
+  identify(options: { userId: string; userData?: UserData }): Promise<{ ok?: boolean }>;
   reset(): Promise<{ ok?: boolean }>;
   group(options: { groupId: string; traits: Record<string, unknown> | null }): Promise<{ eventId?: string | null }>;
   setUserProperties(options: { properties: Record<string, unknown> }): Promise<{ eventId?: string | null }>;
@@ -175,6 +190,7 @@ export interface NativeFeralin {
   handleShortLink(options: { url: string }): Promise<Partial<LinkOpen>>;
   consumeDeferredDeepLink(): Promise<Partial<DeferredDeepLink>>;
   setPushToken(options: { token: string }): Promise<{ eventId?: string | null }>;
+  trackPushOpen(options: { data: Record<string, string> }): Promise<{ eventId?: string | null }>;
   installIdentifier(): Promise<{ installId?: string | null }>;
   getStatus(): Promise<Partial<FeralinStatus>>;
 }

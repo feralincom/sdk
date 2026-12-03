@@ -20,7 +20,7 @@ public data class Consent(
  * @property sessionTimeoutMs Arka planda bu süre geçerse sonraki ön plana çıkışta yeni `session_id` üretilir.
  * @property autoCaptureDeepLinks Etkinlik niyetlerindeki App Link'ler otomatik işlensin mi.
  * @property debug `true` ise Logcat'e olay adı ve durum kodu yazılır; anahtar ve özellik değeri asla yazılmaz.
- * @property wrapper Yalnız resmî Feralin sarmalayıcıları içindir (React Native); uygulama kodunda verilmez.
+ * @property wrapper Yalnız resmî Feralin sarmalayıcıları içindir (React Native, Cordova, Capacitor); uygulama kodunda verilmez.
  */
 /**
  * Kısa link açılışının sonucu (Fera Fly). [destination] uygulamanın açacağı yoldur; [linkCode] çözümlenen kısa kod (çözülemediyse `null`);
@@ -111,8 +111,8 @@ public data class SigningKey(
 }
 
 /**
- * Bu çekirdeği kullanan resmî sarmalayıcı. Olayın `platform` ve `sdk` alanları buradan gelir; böylece React Native
- * olayı sunucuda `android` olarak sayılmaz.
+ * Bu çekirdeği kullanan resmî sarmalayıcı. Olayın `platform` ve `sdk` alanları buradan gelir; böylece React Native,
+ * Cordova ve Capacitor olayı sunucuda `android` olarak sayılmaz; işletim sistemini ilk açılıştaki `os_name` söyler.
  */
 public data class SdkWrapper(
     val name: String,
@@ -127,7 +127,7 @@ public data class SdkWrapper(
     }
 
     private companion object {
-        val ALLOWED_PLATFORMS = setOf("react_native")
+        val ALLOWED_PLATFORMS = setOf("react_native", "cordova", "capacitor")
     }
 }
 
@@ -181,6 +181,18 @@ public data class FeralinStatus(
     val sessionId: String?,
     val userId: String?,
 )
+
+/**
+ * Reklam ağı eşleşmesi için düz e-posta/telefon (`Feralin.identify(userId, UserData(...))`). Değer cihazda normalize edilip SHA-256 ile
+ * özetlenir ve atılır: kuyruğa, diske, loga ve ağa yazılmaz. Telefon ülke koduyla (`+90…`) verilmelidir.
+ */
+public class UserData @JvmOverloads constructor(
+    public val email: String? = null,
+    public val phone: String? = null,
+) {
+    /** Düz değer loglara ve hata dökümlerine düşmesin. */
+    override fun toString(): String = "UserData"
+}
 
 /** Satın alma türü (`purchase_type`). */
 public enum class PurchaseType {

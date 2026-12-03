@@ -322,4 +322,39 @@ void main() {
       expect(propsOf(followUp)['fr_click'], 'clk_hw');
     });
   });
+  group('işletim sistemi bildirimi (reklam ağına uygulama olayı)', () {
+    Future<List<Map<String, Object?>>> sent({required String platform, String? osVersion}) async {
+      final h = Harness();
+      final sdk = await h.start(
+        const Consent(analytics: true, advertising: false),
+        platform: platform,
+        osVersion: osVersion,
+      );
+      await sdk.settle();
+      sdk.track('purchase', {'value': 1});
+      return _sent(h, sdk);
+    }
+
+    test('ilk açılış os_name ve geçerli os_version taşır; öteki olaylar taşımaz', () async {
+      for (final (platform, os, version) in [('flutter_android', 'android', '14'), ('flutter_ios', 'ios', '17.4.1')]) {
+        final events = await sent(platform: platform, osVersion: version);
+        final first = propsOf(events.singleWhere((e) => e['event_name'] == 'app_first_open'));
+        expect(first['os_name'], os, reason: platform);
+        expect(first['os_version'], version, reason: platform);
+        for (final event in events.where((e) => e['event_name'] != 'app_first_open')) {
+          expect(propsOf(event).containsKey('os_name'), isFalse);
+          expect(propsOf(event).containsKey('os_version'), isFalse);
+        }
+      }
+    });
+
+    test('sürüm yoksa ya da biçim dışıysa yalnız os_name gider', () async {
+      for (final version in <String?>[null, '', 'Linux 5.10', 'x' * 40, '1${'2' * 40}']) {
+        final events = await sent(platform: 'flutter_android', osVersion: version);
+        final first = propsOf(events.singleWhere((e) => e['event_name'] == 'app_first_open'));
+        expect(first['os_name'], 'android');
+        expect(first.containsKey('os_version'), isFalse, reason: '$version');
+      }
+    });
+  });
 }

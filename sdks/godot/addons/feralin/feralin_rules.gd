@@ -385,9 +385,69 @@ static func valid_deep_link_path(path: String) -> bool:
 	return not Array(only.split("/")).has("..")
 
 
-## a=b&c=d dizgisini izin listesiyle ayrıştırır: yalnız fr_click, fr_dl ve standart utm_*. Dönüş: {fr_click, utm (Dictionary), deep_link_path}.
-static func parse_attribution_query(raw: String) -> Dictionary:
-	var result := {"fr_click": "", "utm": {}, "deep_link_path": ""}
+## Google Ads tıklama kimlikleri; ad ve desen toplayıcıdaki reklam ağı eşleştirme kimlikleriyle aynıdır.
+const GOOGLE_CLICK_ID_KEYS := ["gclid", "gbraid", "wbraid"]
+const _UTM_KEYS := ["utm_source", "utm_medium", "utm_campaign", "utm_term", "utm_content"]
+
+
+## Reklam ölçümü izni kalktığında bekleyen olayı kanıtsız hale getirir (Android EventJson.withoutAttribution, Flutter withoutAttribution ile
+## aynı kural). İlk açılış ve bağlantı açılışı sayılmaya devam eder: fr_click, UTM, Google tıklama kimlikleri ve first_open_at silinir,
+## attribution_source "none" olur, izin bloğu verilen karara çekilir. Kanıt taşıyan follow-up olayı (consent_followup) ve çözülemeyen gövde
+## null döner (atılır). Öteki olaylardan yalnız fr_click ve fr_user_data düşer. Sayılar JSON'dan float okunur: tam sayı değerler yazılırken tam sayıya döner.
+static func without_attribution(payload: String, consent: Dictionary) -> Variant:
+	var root: Variant = JSON.parse_string(payload)
+	if typeof(root) != TYPE_DICTIONARY:
+		return null
+	var properties: Variant = root.get("properties")
+	var props: Dictionary = properties if typeof(properties) == TYPE_DICTIONARY else {}
+	if props.get("consent_followup") is bool and props.get("consent_followup"):
+		return null
+	var name: Variant = root.get("event_name")
+	var attribution_event: bool = name is String and (name == "app_first_open" or name == "deep_link_opened")
+	if not attribution_event and not props.has("fr_click") and not props.has("fr_user_data"):
+		return payload
+	props.erase("fr_click")
+	props.erase("fr_user_data")
+	if attribution_event:
+		for key in _UTM_KEYS:
+			props.erase(key)
+		for key in GOOGLE_CLICK_ID_KEYS:
+			props.erase(key)
+		props.erase("first_open_at")
+		if props.has("attribution_source"):
+			props["attribution_source"] = "none"
+		root["consent"] = consent.duplicate()
+	if typeof(properties) == TYPE_DICTIONARY and props.is_empty():
+		root.erase("properties")
+	return JSON.stringify(_integral(root))
+
+
+## JSON.parse_string bütün sayıları float okur; tam sayı değerli olanlar (schema_version gibi) yeniden tam sayı yazılır.
+static func _integral(value: Variant) -> Variant:
+	match typeof(value):
+		TYPE_FLOAT:
+			var number: float = value
+			if is_finite(number) and number == floorf(number) and absf(number) <= 9007199254740991.0:
+				return int(number)
+			return number
+		TYPE_DICTIONARY:
+			var out := {}
+			for key in value:
+				out[key] = _integral(value[key])
+			return out
+		TYPE_ARRAY:
+			var list: Array = []
+			for item in value:
+				list.append(_integral(item))
+			return list
+	return value
+
+
+## a=b&c=d dizgisini izin listesiyle ayrıştırır: yalnız fr_click, fr_dl ve standart utm_*. Dönüş: {fr_click, utm (Dictionary), deep_link_path,
+## google_click_ids (Dictionary)}. google_click_ids yalnız Play Install Referrer için açılır (gclid, gbraid, wbraid): Google Ads kimliği yalnız
+## Play'in referrer'ında anlamlıdır, derin bağlantı adresinde okunmaz. Aynı anahtarın ilk değeri geçerlidir.
+static func parse_attribution_query(raw: String, google_click_ids: bool = false) -> Dictionary:
+	var result := {"fr_click": "", "utm": {}, "deep_link_path": "", "google_click_ids": {}}
 	if raw.strip_edges().is_empty():
 		return result
 	var text := raw
@@ -399,15 +459,26 @@ static func parse_attribution_query(raw: String) -> Dictionary:
 	var utm_keys := ["utm_source", "utm_medium", "utm_campaign", "utm_term", "utm_content"]
 	var fr_click := ""
 	var deep_link := ""
+	var seen_google := {}
 	for pair in text.split("&"):
 		var eq := String(pair).find("=")
 		if eq <= 0:
 			continue
 		var key: Variant = percent_decode(String(pair).substr(0, eq))
-		if key == null or (key != "fr_click" and key != "fr_dl" and not utm_keys.has(key)):
+		if key == null:
+			continue
+		var is_google: bool = google_click_ids and GOOGLE_CLICK_ID_KEYS.has(key)
+		if key != "fr_click" and key != "fr_dl" and not utm_keys.has(key) and not is_google:
 			continue
 		var decoded: Variant = percent_decode(String(pair).substr(eq + 1))
 		var value: String = String(decoded).strip_edges() if decoded != null else ""
+		if is_google:
+			# Web SDK ile aynı: aynı anahtarın ilk değeri geçerlidir; boş ya da desene uymayan ilk değer düşer.
+			if not seen_google.has(key):
+				seen_google[key] = true
+				if _re(r"^[A-Za-z0-9._~-]{4,512}$").search(value) != null:
+					result["google_click_ids"][key] = value
+			continue
 		if value.is_empty():
 			continue
 		if key == "fr_click":
@@ -425,12 +496,12 @@ static func parse_attribution_query(raw: String) -> Dictionary:
 
 
 static func attribution_is_empty(params: Dictionary) -> bool:
-	return String(params.get("fr_click", "")).is_empty() and params.get("utm", {}).is_empty()
+	return String(params.get("fr_click", "")).is_empty() and params.get("utm", {}).is_empty() and params.get("google_click_ids", {}).is_empty()
 
 
-## Play'in tıklama yokken döndürdüğü varsayılan (organic / (not set)) kanıt sayılmaz.
+## Play'in tıklama yokken döndürdüğü varsayılan (organic / (not set)) kanıt sayılmaz; Google tıklama kimliği kanıttır.
 static func attribution_is_play_organic(params: Dictionary) -> bool:
-	if not String(params.get("fr_click", "")).is_empty():
+	if not String(params.get("fr_click", "")).is_empty() or not params.get("google_click_ids", {}).is_empty():
 		return false
 	var utm: Dictionary = params.get("utm", {})
 	return String(utm.get("utm_medium", "")).to_lower() == "organic" or utm.get("utm_source", "") == "(not set)"
@@ -441,6 +512,8 @@ static func attribution_write(params: Dictionary, target: Dictionary) -> void:
 		target["fr_click"] = params["fr_click"]
 	for key in params.get("utm", {}):
 		target[key] = params["utm"][key]
+	for key in params.get("google_click_ids", {}):
+		target[key] = params["google_click_ids"][key]
 
 
 ## Yalnız http(s) kabul edilir; özel şemalar kanıt sayılmaz. Dönüş: {clean_url, params} ya da boş sözlük.
@@ -486,3 +559,49 @@ static func parse_deep_link(raw: String) -> Dictionary:
 	if clean.length() > 2048:
 		return {}
 	return {"clean_url": clean, "params": parse_attribution_query(query)}
+
+
+# ---------------------------------------------------------------- push (Android ve Swift çekirdekleriyle aynı sözleşme)
+
+## Sunucunun kaldırma ölçümü için gönderdiği içeriksiz bildirimin tek alanı.
+const UNINSTALL_CHECK_KEY := "fr_uninstall_check"
+const P_PUSH_TOKEN := r"^[A-Za-z0-9:_\-.=]{20,4096}$"
+const PUSH_OPEN_KEYS := ["utm_source", "utm_medium", "utm_campaign", "utm_term", "utm_content", "fr_push_id"]
+
+
+## FCM kayıt belirteci ya da onaltılı APNs cihaz belirteci; kırpılır. Biçimi bozuksa boş metin.
+static func push_token(raw: String) -> String:
+	var value := raw.strip_edges()
+	return value if not value.contains("\n") and _re(P_PUSH_TOKEN).search(value) != null else ""
+
+
+static func is_uninstall_check(data: Dictionary) -> bool:
+	var value: Variant = data.get(UNINSTALL_CHECK_KEY)
+	return value is String and value == "1"
+
+
+## Yalnız kapalı listedeki alanlar taşınır; kaldırma ölçümü bildirimi açılış sayılmaz (null).
+static func push_open_properties(data: Dictionary) -> Variant:
+	if is_uninstall_check(data):
+		return null
+	var props := {}
+	for key in PUSH_OPEN_KEYS:
+		var raw: Variant = data.get(key)
+		if not raw is String:
+			continue
+		var value: String = raw.strip_edges()
+		if value.is_empty() or value.length() > 128 or _has_control(value):
+			continue
+		props["push_id" if key == "fr_push_id" else key] = value
+	# Kampanya bilgisi olmayan bildirim de açılış olarak sayılır; ortam "push" olur.
+	if not props.has("utm_medium"):
+		props["utm_medium"] = "push"
+	return props
+
+
+static func _has_control(text: String) -> bool:
+	for i in range(text.length()):
+		var c := text.unicode_at(i)
+		if c < 0x20 or (c >= 0x7F and c <= 0x9F):
+			return true
+	return false

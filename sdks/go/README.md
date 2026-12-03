@@ -7,8 +7,8 @@ Yalnız standart kütüphane (`net/http`, `crypto/rand`, `log/slog`); dış bağ
 
 | Konu | Durum |
 |---|---|
-| Kod: `NewClient`, `Track`, `Identify`, `SetConsent`, `Flush`, `Close`, `Status` | `TESTING` — `httptest` ile 24 test geçti |
-| Yayın: Git etiketi `sdks/go/v0.1.0` | **Henüz etiketlenmedi: `BLOCKED_EXTERNAL`.** Modül yolu kalıcıdır (`github.com/feralincom/sdk/sdks/go`, 17 Kasım 2026); `go get` için herkese açık depoya gönderim ve etiket gerekir, ikisi de site sahibinin onayını bekler (`docs/sdk/git-yayin-adimlari.md`). Yaşam döngüsü `PROPOSED → … → PUBLISHED → REGISTRY_VERIFIED → INSTALL_VERIFIED → SUPPORTED`: `docs/sdk/capability-matrix.md` §0 ve §4 |
+| Kod: `NewClient`, `Track`, `Identify`, `SetConsent`, `Flush`, `Close`, `Status` | `TESTING` — `httptest` testleri geçti |
+| Yayın: Git etiketi `sdks/go/v0.1.0` | Yayında (18 Kasım 2026). Bu kaynak `0.2.0` yayın adayıdır; `sdks/go/v0.2.0` etiketi henüz yok (`docs/sdk/git-yayin-adimlari.md`). Yaşam döngüsü `PROPOSED → … → PUBLISHED → REGISTRY_VERIFIED → INSTALL_VERIFIED → SUPPORTED`: `docs/sdk/capability-matrix.md` §0 ve §4 |
 | Gerçek `collect` ile uçtan uca | `scripts/sdk-e2e/run.mjs go` ile doğrulandı: 202, outbox satırı, izinsiz red, yanlış anahtar 401, idempotency |
 | İmzalı server event (`verified`), OTel tracing | Yok — F3/F5 (`verified` alanı istemciden **asla** gönderilmez; `TrackRevenue` `feralin_purchase` istemci beyanı üretir, doğrulama sunucuda) |
 
@@ -74,6 +74,18 @@ client.Group(ctx, "acme-team", map[string]any{"plan": "team"}, who) // fr_group;
 client.ClearGlobalProperties()
 ```
 
+### E-posta ve telefon özeti (reklam ağı eşleşmesi)
+
+```go
+client.Track(ctx, feralin.Event{
+    Name:     "sign_up",
+    UserID:   "user_42",
+    UserData: feralin.UserData{Email: email, Phone: "+905551112233"},
+})
+```
+
+Değer bu süreçte normalize edilir, SHA-256 ile özetlenir ve atılır: kuyruğa, günlüğe ve ağa düz değer yazılmaz. Özet yalnız `consent.Advertising` true iken üretilir ve olaya `fr_user_data` olarak eklenir (`em`, gmail için `em_google`, E.164 `ph`, `+`suz `ph_digits`). İzin yoksa, `fr_` sistem olaylarında ya da olayda 100 özellik varsa eklenmez; çağıranın verdiği `fr_user_data` özelliği düşer. `Revenue` da `UserData` alır. Telefonu ülke koduyla (`+90…`) verin. Kurallar Web ve Node SDK ile aynıdır (ortak vektörler `packages/sdk-web/test/user-data-vectors.json`). Toplayıcı özeti olay deposuna yazmaz. 0.2.0 adayında; yayımlı 0.1.0'da yoktur.
+
 ### Hata yakalama (`fr_error`)
 
 ```go
@@ -96,7 +108,7 @@ Kurallar bütün SDK'larda ve toplayıcıda aynıdır: anahtar `^[a-zA-Z][a-zA-Z
 ## Sözleşme
 
 - Tel biçimi `packages/schemas/utp/v1/event.schema.json` ile birebir: `platform="go"`, `schema_version=1`,
-  `sdk={name:"feralin-go",version:"0.1.0"}`, `occurred_at` UTC RFC3339 ms, `event_id` monotonik ULID.
+  `sdk={name:"feralin-go",version:"0.2.0"}`, `occurred_at` UTC RFC3339 ms, `event_id` monotonik ULID.
 - `tenant_id`, `project_id`, `verified` **gönderilmez**; sunucu `X-Feralin-Project-Key` bağlamından çözer.
 - `Idempotency-Key`, Web SDK ile aynıdır: sıralı tüm `event_id` değerlerinin FNV-1a 64 özeti ve olay sayısı. Sonucu bilinmeyen batch aynı içerik ve aynı anahtarla yeniden denenir (toplayıcı tekrarı `202 accepted:0` ile yutar); araya giren olaylar sonraki batch'e kalır.
 - `fr_click` yalnız `consent.Advertising == true` iken gönderilir, aksi halde olaydan çıkarılır.

@@ -8,13 +8,15 @@ import 'event_signer.dart';
 import 'event_store.dart';
 import 'idempotency.dart';
 import 'profile.dart';
+import 'push.dart';
 import 'short_links.dart';
 import 'transport.dart';
 import 'types.dart';
 import 'ulid.dart';
+import 'user_data.dart';
 
 const String sdkName = 'feralin-flutter';
-const String sdkVersion = '0.3.0';
+const String sdkVersion = '0.4.0';
 
 const String _eventFirstOpen = 'app_first_open';
 const String _eventDeepLink = 'deep_link_opened';
@@ -32,6 +34,17 @@ const String _propFollowUp = 'consent_followup';
 const String _propFirstOpenAt = 'first_open_at';
 const String _propInstallStore = 'install_store';
 const String _propEmulator = 'device_emulator';
+const String _propConsentAt = 'consent_at';
+const String _propAdvertisingId = 'advertising_id';
+// Sunucu ve öteki SDK'larla aynı denetim: küçük harfli UUID; sıfırlanmış kimlik (izleme kapalı) gönderilmez.
+final RegExp _advertisingIdPattern = RegExp(
+  r'^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$',
+);
+const String _zeroAdvertisingId = '00000000-0000-0000-0000-000000000000';
+const String _propOsName = 'os_name';
+const String _propOsVersion = 'os_version';
+/// Sunucunun kabul ettiği işletim sistemi sürümü biçimi (`ad-networks.ts` `appOsVersion`): rakamla başlar, en çok 32 karakter.
+final RegExp _osVersionPattern = RegExp(r'^[0-9][0-9A-Za-z._ -]{0,31}$');
 const String _keyReferrerChecked = 'referrer_checked';
 const String _keyDeferredDeepLink = 'deferred_deep_link';
 const String _keyFollowUpId = 'referrer_followup_event_id';
@@ -40,6 +53,8 @@ const String _keyInstallId = 'install_id';
 const String _keyFirstOpenId = 'first_open_event_id';
 const String _keyFirstOpenDone = 'first_open_done';
 const String _keyFirstOpenAt = 'first_open_at_ms';
+const String _keyAdConsentAt = 'ad_consent_at';
+const int _msPerDay = 86400000;
 const int _maxBatchEvents = 500;
 const int _maxIdLength = 128;
 const int _maxEventChars = 256 * 1024;
@@ -77,6 +92,9 @@ typedef InstallStoreReader = Future<String?> Function();
 /// Uygulamanın emülatörde çalışıp çalışmadığını okur (Android yerel eklentisi); bilinmiyorsa `null`.
 typedef EmulatorReader = Future<bool?> Function();
 
+/// Google reklam kimliğini okur (Android yerel eklentisi); yoksa ya da kullanıcı kapattıysa `null`.
+typedef AdvertisingIdReader = Future<String?> Function();
+
 /// SDK çekirdeği (Flutter içe aktarmaz). Davranış Web ve Android SDK ile aynıdır: izin yoksa olay üretilmez ve
 /// gönderilmez, izin reddedilince kuyruk silinir, izin bekleniyorsa kuyruk bekletilir. Depo yazımları tek sırada
 /// yürür; HTTP bu sıranın dışındadır, böylece izin reddi süren bir isteği beklemez.
@@ -93,6 +111,8 @@ class FeralinEngine {
     MetaReferrerReader? metaReferrer,
     InstallStoreReader? installStore,
     EmulatorReader? emulator,
+    AdvertisingIdReader? advertisingId,
+    this.osVersion,
     ShortLinkFetcher? shortLinkFetcher,
     Scheduler? scheduler,
     int Function()? clock,
@@ -106,13 +126,18 @@ class FeralinEngine {
        _metaReferrer = metaReferrer ?? ((_) async => null),
        _installStore = installStore ?? (() async => null),
        _emulator = emulator ?? (() async => null),
+       _advertisingId =
+           config.advertisingIdProvider ??
+           advertisingId ??
+           (() async => null),
        _shortLinkFetcher = shortLinkFetcher ?? ioShortLinkFetch,
        _scheduler =
            scheduler ?? ((delay, task) => _TimerTask(Timer(delay, task))),
        _clock = clock ?? (() => DateTime.now().millisecondsSinceEpoch),
        _random = random ?? Random(),
        _log = log ?? ((_) {}),
-       _consent = config.consent,
+       _rawConsent = config.consent,
+       _consent = _childSafe(config, config.consent),
        _batchSize = config.batchSize.clamp(1, _maxBatchEvents),
        _endpoint =
            '${config.collectUrl.replaceFirst(RegExp(r'/+$'), '')}/v1/batch';
@@ -121,6 +146,9 @@ class FeralinEngine {
 
   /// UTP `platform` değeri: `flutter_android` veya `flutter_ios`.
   final String platform;
+
+  /// İşletim sistemi sürümü (yerel eklentiden); yalnız ilk açılış olayına `os_version` olarak girer. Biçim dışıysa eklenmez.
+  final String? osVersion;
 
   /// Bu platformdaki bağlantı kanıtının adı: `app_link` veya `universal_link`.
   final String linkSource;
@@ -133,6 +161,7 @@ class FeralinEngine {
   final MetaReferrerReader _metaReferrer;
   final InstallStoreReader _installStore;
   final EmulatorReader _emulator;
+  final AdvertisingIdReader _advertisingId;
   final ShortLinkFetcher _shortLinkFetcher;
   final Scheduler _scheduler;
   final int Function() _clock;
@@ -142,13 +171,20 @@ class FeralinEngine {
   final String _endpoint;
 
   late EventStore _store;
+  // Uygulamanın verdiği karar olduğu gibi saklanır; `_consent` çocuk kipi ve izin süresi uygulanmış, kullanılan değerdir.
+  Consent? _rawConsent;
   Consent? _consent;
+  bool _adConsentExpired = false;
+  // E-posta/telefon özetleri (yalnız SHA-256); bellekte tutulur, depoya yalnız reklam izinli olayın içinde girer.
+  Map<String, String>? _userDataHashes;
   String? _anonymousId;
   String? _installId;
   String? _sessionId;
   String? _userId;
   // Global özellikler (UTP §8.2): `fr_` ile başlamayan her olaya eklenir; olayın kendi özelliği aynı anahtarda kazanır.
   final Map<String, Object?> _globals = {};
+  // Aynı belirteç aynı süreçte ikinci kez gönderilmez; yalnız bellekte tutulur.
+  String? _lastPushToken;
   int _queued = 0;
   bool _foreground = false;
   int _lastBackgroundAt = 0;
@@ -212,14 +248,72 @@ class FeralinEngine {
     _sessionId = nextUlid(_clock());
     _queued = _store.size;
     final consent = _consent;
-    if (consent != null) await _applyConsent(consent);
+    if (consent != null) await _applyConsent(await _aged(consent));
+  });
+
+  /// Çocuklara yönelik uygulamada reklam ölçümü ve kişiselleştirme izni her zaman kapalıdır (COPPA).
+  static Consent? _childSafe(FeralinConfig config, Consent? value) =>
+      value == null || !config.childDirected
+      ? value
+      : Consent(
+          analytics: value.analytics,
+          advertising: false,
+          personalization: false,
+          sessionReplay: value.sessionReplay,
+        );
+
+  /// İzin süresi: reklam izninin verildiği an bir kez yazılır (uygulama her açılışta aynı izni yeniden verse de sıfırlanmaz). Süre dolmuşsa
+  /// izin "verilmemiş" (null) sayılır; [confirmAdvertisingConsent] zamanı yeniler.
+  Future<Consent> _aged(Consent value) async {
+    if (!value.analytics || value.advertising != true) {
+      if (value.advertising == false || !value.analytics) {
+        await _store.remove(_keyAdConsentAt);
+      }
+      if (identical(_consent, value)) _adConsentExpired = false;
+      return value;
+    }
+    final now = _clock();
+    var grantedAt = int.tryParse(_store.get(_keyAdConsentAt) ?? '');
+    if (grantedAt == null) {
+      grantedAt = now;
+      await _store.put(_keyAdConsentAt, '$now');
+    }
+    final maxDays = config.consentMaxAgeDays;
+    final expired = maxDays != null && now - grantedAt > maxDays * _msPerDay;
+    final result = expired
+        ? Consent(
+            analytics: value.analytics,
+            personalization: value.personalization,
+            sessionReplay: value.sessionReplay,
+          )
+        : value;
+    // Beklerken yeni bir karar geldiyse onun üzerine yazılmaz.
+    if (identical(_consent, value)) {
+      _adConsentExpired = expired;
+      _consent = result;
+    }
+    return result;
+  }
+
+  /// Kullanıcı reklam ölçümü iznini yeniden onayladı: izin zamanı yenilenir ve uygulamanın son kararı yeniden uygulanır.
+  Future<void> confirmAdvertisingConsent() => _run(() async {
+    final value = _childSafe(config, _rawConsent);
+    if (value == null) return;
+    if (value.analytics && value.advertising == true) {
+      await _store.put(_keyAdConsentAt, '${_clock()}');
+    }
+    _consent = value;
+    await _applyConsent(await _aged(value));
   });
 
   /// İzin kararı. Ret: kuyruk ve depodaki kimlik silinir. Onay: kimlik yazılır, bekleyen olaylar serbest kalır.
   Future<void> setConsent(Consent value) {
-    _consent = value;
-    if (!value.analytics) _queued = 0;
-    return _run(() => _applyConsent(value));
+    _rawConsent = value;
+    final safe = _childSafe(config, value)!;
+    _consent = safe;
+    if (!safe.analytics) _queued = 0;
+    if (!_advertisingAllowed) _userDataHashes = null;
+    return _run(() async => _applyConsent(await _aged(safe)));
   }
 
   Future<void> _applyConsent(Consent value) async {
@@ -229,6 +323,7 @@ class FeralinEngine {
       final id = _anonymousId;
       if (id != null) await _store.put(_keyAnonymousId, id);
       if (value.advertising != true) {
+        _userDataHashes = null;
         await _stripQueuedAttribution(value);
         _linkEvidence = null;
       }
@@ -279,9 +374,17 @@ class FeralinEngine {
     }
   }
 
-  void identify(String id) {
+  /// Kullanıcı kimliği. Kimlik değişirse önceki kullanıcının özeti silinir. [userData] verildiyse özet yalnız reklam izni varken ve çocuk
+  /// kipi kapalıyken üretilir; aksi hâlde düz değer okunmadan bırakılır.
+  void identify(String id, {UserData? userData}) {
     if (id.isEmpty || id.length > _maxIdLength) return;
+    if (id != _userId) _userDataHashes = null;
     _userId = id;
+    if (userData != null) {
+      _userDataHashes = _advertisingAllowed && !config.childDirected
+          ? hashUserData(userData)
+          : null;
+    }
   }
 
   /// Global özellikleri birleştirir; `null` değer anahtarı siler. Toplam en çok 50 anahtar; fazlası ve sözleşme dışı anahtar düşer.
@@ -306,6 +409,7 @@ class FeralinEngine {
   /// Çıkış: oturum ve anonim kimlik yenilenir, kuyruk ve global özellikler silinir. İlk açılış işareti kuruluma aittir, korunur.
   Future<void> reset() {
     _userId = null;
+    _userDataHashes = null;
     _globals.clear();
     return _run(() async {
       _installId = null;
@@ -498,8 +602,36 @@ class FeralinEngine {
       // Global önce, olayın kendi özelliği sonra yazılır: aynı anahtarda olay kazanır; toplam tavan yine sanitizeProperties'tedir.
       clean = sanitizeProperties({..._globals, ...clean});
     }
+    // Özet alanı yalnız SDK'nın ürettiği özeti taşır: uygulamanın aynı adla verdiği (düz olabilecek) değer düşer.
+    final hashes = _advertisingAllowed && !isSystemEvent(name) ? _userDataHashes : null;
+    if (hashes != null || clean.containsKey(userDataProperty)) {
+      clean = Map<String, Object?>.of(clean)..remove(userDataProperty);
+      if (hashes != null && clean.length < maxEventProperties) {
+        clean[userDataProperty] = hashes;
+      }
+    }
     _run(() => _produce(id, name, at, clean, null));
     return id;
+  }
+
+  /// Push belirteci (kaldırma ölçümü): `fr_push_token` olayı. Aynı belirteç bu süreçte ikinci kez bildirilmez; biçimi bozuk belirteç
+  /// olay üretmez. Olay üretilemezse (izin yok) son belirteç güncellenmez, izin gelince aynı belirteç yeniden bildirilebilir.
+  String? setPushToken(String token) {
+    final value = normalizePushToken(token);
+    if (value == null) {
+      _log('$pushTokenEventName: geçersiz belirteç, olay üretilmedi');
+      return null;
+    }
+    if (value == _lastPushToken) return null;
+    final id = track(pushTokenEventName, {pushTokenProperty: value});
+    if (id != null) _lastPushToken = value;
+    return id;
+  }
+
+  /// Push bildirimi açılışı: kapalı liste alanlarıyla `fr_push_open`; kaldırma ölçümü bildirimi açılış sayılmaz (`null`).
+  String? trackPushOpen(Map<Object?, Object?> data) {
+    final props = pushOpenProperties(data);
+    return props == null ? null : track(pushOpenEventName, props);
   }
 
   /// Son çözümlenen kısa link; bellekte tutulur, diske yazılmaz.
@@ -613,11 +745,7 @@ class FeralinEngine {
       final params = await _referrer();
       // Çıkış süren okumadan önceki yolu geçersiz kılar: okuma bitince başka kullanıcıya teslim edilmesin.
       if (epoch != _deferredDeepLinkEpoch && params != null) {
-        return AttributionParams(
-          frClick: params.frClick,
-          utm: params.utm,
-          source: params.source,
-        );
+        return params.withoutDeepLinkPath();
       }
       return params;
     } on Object catch (error) {
@@ -657,6 +785,19 @@ class FeralinEngine {
         _log('meta referrer okunamadı: ${error.runtimeType}');
       }
     }
+    // İsteğe bağlı reklam kimliği: varsayılan kapalı; çocuklara yönelik uygulamada hiçbir koşulda okunmaz.
+    if (allowed && config.collectAdvertisingId && !config.childDirected) {
+      try {
+        final id = (await _advertisingId())?.trim().toLowerCase();
+        if (id != null &&
+            id != _zeroAdvertisingId &&
+            _advertisingIdPattern.hasMatch(id)) {
+          props[_propAdvertisingId] = id;
+        }
+      } on Object catch (error) {
+        _log('reklam kimliği okunamadı: ${error.runtimeType}');
+      }
+    }
     // Kurulum mağazası kişisel veri ya da atıf kanıtı değildir: reklam izninden bağımsız eklenir. Okuma hatası ilk açılışı durdurmaz.
     try {
       final store = InstallStore.sanitize(await _installStore());
@@ -664,6 +805,11 @@ class FeralinEngine {
     } on Object catch (error) {
       _log('kurulum mağazası okunamadı: ${error.runtimeType}');
     }
+    // İşletim sistemi ve sürümü (Android SDK ile aynı alanlar): sunucu bu kurulumun olaylarını reklam ağına uygulama olayı olarak gönderirken
+    // kullanır (Meta `extinfo`, Snap, TikTok, Pinterest). Cihaz kimliği değildir; yalnız ilk açılışa girer.
+    props[_propOsName] = platform.endsWith('_ios') ? 'ios' : 'android';
+    final version = osVersion?.trim();
+    if (version != null && _osVersionPattern.hasMatch(version)) props[_propOsVersion] = version;
     // Emülatör işareti yalnız `true` ise eklenir; cihaz kimliği değildir. Okuma hatası ilk açılışı durdurmaz.
     try {
       if (await _emulator() == true) props[_propEmulator] = true;
@@ -733,12 +879,25 @@ class FeralinEngine {
   ) async {
     final current = _consent;
     if (current == null || !current.analytics) return;
-    // Son güvence: uygulamanın kendi verdiği özellik dahil, fr_click izinsiz hiçbir olaya girmez.
+    // Son güvence: uygulamanın kendi verdiği özellik dahil, fr_click ve referrer'ın Google tıklama kimlikleri izinsiz atıf olayına girmez.
     final safeProperties = Map<String, Object?>.of(properties);
-    if (current.advertising != true) safeProperties.remove(_propFrClick);
+    if (current.advertising != true) {
+      safeProperties.remove(_propFrClick);
+      safeProperties.remove(userDataProperty);
+      safeProperties.remove(_propAdvertisingId);
+      if (name == _eventFirstOpen || name == _eventDeepLink) {
+        googleReferrerKeys.forEach(safeProperties.remove);
+      }
+    }
     // Yapılandırmadaki kod ilk olaya eklenir; uygulamanın olay özelliği olarak verdiği kod dokunulmadan geçer.
     final code = _pendingInstallCode;
     if (code != null) safeProperties[_propInstallCode] = code;
+    // Atıf olayı reklam izninin verildiği anı taşır: sunucu projenin izin süresi kuralını bu değerle uygular.
+    if (current.advertising == true &&
+        (name == _eventFirstOpen || name == _eventDeepLink)) {
+      final grantedAt = int.tryParse(_store.get(_keyAdConsentAt) ?? '');
+      if (grantedAt != null) safeProperties[_propConsentAt] = formatTime(grantedAt);
+    }
     // Atıf olayları imzalanır (anahtar verildiyse): imza olayın kimliğine ve kurulum kimliğine bağlıdır.
     final key = config.signingKey;
     if (key != null && (name == _eventFirstOpen || name == _eventDeepLink)) {
@@ -1010,6 +1169,7 @@ class FeralinEngine {
     version: sdkVersion,
     queued: _queued,
     consent: _consent,
+    advertisingConsentExpired: _adConsentExpired,
     anonymousId: _anonymousId,
     sessionId: _sessionId,
     userId: _userId,

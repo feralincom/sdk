@@ -1,6 +1,6 @@
 // Web yedeği: tarayıcıda (capacitor serve, PWA) çağrılar Feralin Web SDK'sına (@feralin/web) gider. Kurulum, mağaza, push belirteci
 // ve ertelenmiş derin bağlantı web'de yoktur; bunlar dürüstçe `not_supported` ya da null döner, sahte başarı üretilmez.
-import type { Consent, FirstOpenOptions, NativeConfig, NativeFeralin } from "./definitions.js";
+import type { Consent, FirstOpenOptions, NativeConfig, NativeFeralin, UserData } from "./definitions.js";
 
 /** @feralin/web modülünden kullanılan yüz; testler sahte modül verir. */
 export interface WebSdkModule {
@@ -14,6 +14,11 @@ export interface WebSdkModule {
     installCode?: string;
   }): WebClient;
   sanitizeProfileProperties?(input: Record<string, unknown>, allowNull?: boolean): { properties: Record<string, unknown> };
+}
+
+/** @feralin/web/user-data modülünden kullanılan yüz (e-posta/telefon özeti; `@feralin/web` 0.2.1 ve üstü). */
+export interface WebUserDataModule {
+  identify(client: never, userId: string, input?: UserData): Promise<boolean>;
 }
 
 export interface WebClient {
@@ -48,8 +53,12 @@ function destinationOf(raw: string): string {
   }
 }
 
-/** `load` web SDK modülünü verir (gerçek kullanımda `import("@feralin/web")`); modül yalnız ilk çağrıda yüklenir. */
-export function createWebNative(load: () => Promise<WebSdkModule>): NativeFeralin {
+/**
+ * `load` web SDK modülünü verir (gerçek kullanımda `import("@feralin/web")`); modül yalnız ilk çağrıda yüklenir. `loadUserData`
+ * e-posta/telefon özetini üreten ayrı giriş noktasıdır (`import("@feralin/web/user-data")`); verilmezse özet üretilmez.
+ */
+export function createWebNative(load: () => Promise<WebSdkModule>, loadUserData?: () => Promise<WebUserDataModule>): NativeFeralin {
+  let childDirected = false;
   let sdk: WebSdkModule | null = null;
   let client: WebClient | null = null;
 
@@ -63,15 +72,17 @@ export function createWebNative(load: () => Promise<WebSdkModule>): NativeFerali
     async initialize({ config }: { config: NativeConfig }) {
       if (client) return { ready: true };
       sdk = await load();
+      childDirected = config.childDirected === true;
       // Web çekirdeği kendi doğrulamasını yapar ve geçersiz anahtarda hata fırlatır; JS katmanı bunu `false` olarak döndürür.
+      // Verilmeyen alan hiç geçilmez: `undefined` değer çekirdeğin varsayılanını ezer (batch boyutu NaN olur, olay gönderilmez).
       client = sdk.initialize({
         projectKey: config.projectKey,
         collectUrl: config.collectUrl,
-        consent: config.consent,
-        flushIntervalMs: config.flushIntervalMs,
-        batchSize: config.batchSize === undefined ? undefined : Math.min(config.batchSize, WEB_MAX_BATCH),
-        debug: config.debug,
-        installCode: config.installCode,
+        ...(config.consent !== undefined && { consent: config.consent }),
+        ...(config.flushIntervalMs !== undefined && { flushIntervalMs: config.flushIntervalMs }),
+        ...(config.batchSize !== undefined && { batchSize: Math.min(config.batchSize, WEB_MAX_BATCH) }),
+        ...(config.debug !== undefined && { debug: config.debug }),
+        ...(config.installCode !== undefined && { installCode: config.installCode }),
       });
       return { ready: true };
     },
@@ -86,8 +97,15 @@ export function createWebNative(load: () => Promise<WebSdkModule>): NativeFerali
       // Android ve iOS köprüleriyle aynı: `screen_view` olayı, ekran adı `screen_name` özelliğinde.
       return eventId(require().track("screen_view", { ...(properties ?? {}), screen_name: name }));
     },
-    async identify({ userId }) {
-      require().identify(userId);
+    async identify({ userId, userData }) {
+      const web = require();
+      web.identify(userId);
+      // Yerel çekirdeklerle aynı kural: reklam izni yoksa ya da çocuk kipinde özet hiç üretilmez.
+      if (userData && loadUserData && !childDirected && web.getStatus().consent.advertising === true) {
+        const module = await loadUserData();
+        // Modül yüklenirken izin geri çekilmiş olabilir.
+        if (web.getStatus().consent.advertising === true) await module.identify(web as never, userId, userData);
+      }
       return { ok: true };
     },
     async reset() {
@@ -134,6 +152,9 @@ export function createWebNative(load: () => Promise<WebSdkModule>): NativeFerali
       return { status: "not_supported", path: null, linkCode: null };
     },
     async setPushToken() {
+      return { eventId: null };
+    },
+    async trackPushOpen() {
       return { eventId: null };
     },
     async installIdentifier() {

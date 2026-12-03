@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Globalization;
 using System.Security.Cryptography;
 using System.Text;
@@ -130,6 +131,111 @@ namespace Feralin.Unity
     }
 
     /// <summary>
+    /// Kurulumun işletim sistemi: ad (<c>android</c>, <c>ios</c>, <c>windows</c>, <c>macos</c>, <c>linux</c>, <c>webgl</c>, <c>tvos</c>,
+    /// <c>visionos</c>, <c>playstation</c>, <c>xbox</c>, <c>switch</c>…) ve sürüm. İlk açılış olayına <c>os_name</c> ve
+    /// <c>os_version</c> olarak eklenir: Unity olayının <c>platform</c> değeri (<c>unity</c>) işletim sistemini söylemez; sunucu reklam
+    /// ağına uygulama olayını yalnız Android ve iOS kurulumundan gönderir, masaüstü, konsol ve web oyunundan göndermez. Değerler
+    /// motorun bildirdiğidir (<c>Application.platform</c>, <c>SystemInfo.operatingSystem</c>); tahmin yürütülmez. Cihaz kimliği ya da
+    /// modeli değildir.
+    /// </summary>
+    public sealed class OperatingSystemInfo
+    {
+        /// <summary>İlk açılış olayındaki işletim sistemi adı özelliği.</summary>
+        public const string NameProperty = "os_name";
+        /// <summary>İlk açılış olayındaki işletim sistemi sürümü özelliği.</summary>
+        public const string VersionProperty = "os_version";
+
+        private static readonly System.Text.RegularExpressions.Regex NamePattern = new System.Text.RegularExpressions.Regex("^[a-z][a-z0-9_]{0,31}$", System.Text.RegularExpressions.RegexOptions.CultureInvariant);
+        // Sunucudaki denetimle aynı: rakamla başlar, en çok 32 karakter.
+        private static readonly System.Text.RegularExpressions.Regex VersionPattern = new System.Text.RegularExpressions.Regex("^[0-9][0-9A-Za-z._ -]{0,31}$", System.Text.RegularExpressions.RegexOptions.CultureInvariant);
+        private static readonly System.Text.RegularExpressions.Regex VersionInText = new System.Text.RegularExpressions.Regex("[0-9]+(\\.[0-9]+){0,3}", System.Text.RegularExpressions.RegexOptions.CultureInvariant);
+
+        // UnityEngine.RuntimePlatform adları. Dizgiyle eşlenir: çekirdek motora bağlanmaz ve eski sürümde bulunmayan enum üyesi derlemeyi kırmaz.
+        private static readonly Dictionary<string, string> RuntimePlatforms = new Dictionary<string, string>(StringComparer.Ordinal)
+        {
+            ["Android"] = "android",
+            ["IPhonePlayer"] = "ios",
+            ["tvOS"] = "tvos",
+            ["VisionOS"] = "visionos",
+            ["OSXPlayer"] = "macos",
+            ["OSXEditor"] = "macos",
+            ["OSXServer"] = "macos",
+            ["WindowsPlayer"] = "windows",
+            ["WindowsEditor"] = "windows",
+            ["WindowsServer"] = "windows",
+            ["WSAPlayerX86"] = "windows",
+            ["WSAPlayerX64"] = "windows",
+            ["WSAPlayerARM"] = "windows",
+            ["LinuxPlayer"] = "linux",
+            ["LinuxEditor"] = "linux",
+            ["LinuxServer"] = "linux",
+            ["EmbeddedLinuxArm64"] = "linux",
+            ["EmbeddedLinuxArm32"] = "linux",
+            ["EmbeddedLinuxX64"] = "linux",
+            ["EmbeddedLinuxX86"] = "linux",
+            ["WebGLPlayer"] = "webgl",
+            ["PS4"] = "playstation",
+            ["PS5"] = "playstation",
+            ["XboxOne"] = "xbox",
+            ["GameCoreXboxOne"] = "xbox",
+            ["GameCoreXboxSeries"] = "xbox",
+            ["Switch"] = "switch",
+        };
+
+        /// <summary>Kurala uymayan ad ya da sürüm <c>null</c> olur ve olaya eklenmez.</summary>
+        public OperatingSystemInfo(string name, string version)
+        {
+            var cleanName = name?.Trim().ToLowerInvariant();
+            Name = !string.IsNullOrEmpty(cleanName) && NamePattern.IsMatch(cleanName) ? cleanName : null;
+            var cleanVersion = version?.Trim();
+            Version = !string.IsNullOrEmpty(cleanVersion) && VersionPattern.IsMatch(cleanVersion) ? cleanVersion : null;
+        }
+
+        /// <summary>İşletim sistemi adı (küçük harf); bilinmiyorsa <c>null</c>.</summary>
+        public string Name { get; }
+
+        /// <summary>İşletim sistemi sürümü (ör. <c>14</c>, <c>17.4.1</c>); bilinmiyorsa <c>null</c>.</summary>
+        public string Version { get; }
+
+        /// <summary>
+        /// Unity değerlerinden: <c>Application.platform.ToString()</c> ve <c>SystemInfo.operatingSystem</c>. Listede olmayan platform adı
+        /// küçük harfe çevrilip olduğu gibi bildirilir (uydurma eşleme yapılmaz). Sürüm, motorun verdiği metindeki ilk sürüm numarasıdır
+        /// (<c>Android OS 14 / API-34 (…)</c> → <c>14</c>, <c>iOS 17.4.1</c> → <c>17.4.1</c>); metinde numara yoksa <c>null</c>.
+        /// </summary>
+        public static OperatingSystemInfo FromUnity(string runtimePlatform, string operatingSystem)
+        {
+            var platform = runtimePlatform?.Trim() ?? "";
+            string name;
+            if (!RuntimePlatforms.TryGetValue(platform, out name))
+            {
+                name = platform;
+            }
+            string version = null;
+            if (!string.IsNullOrEmpty(operatingSystem))
+            {
+                var match = VersionInText.Match(operatingSystem);
+                if (match.Success)
+                {
+                    version = match.Value;
+                }
+            }
+            return new OperatingSystemInfo(name, version);
+        }
+
+        internal void WriteTo(IDictionary<string, object> props)
+        {
+            if (Name != null)
+            {
+                props[NameProperty] = Name;
+            }
+            if (Version != null)
+            {
+                props[VersionProperty] = Version;
+            }
+        }
+    }
+
+    /// <summary>
     /// Huawei AppGallery kurulum yönlendiricisi okuyucusu (Unity katmanı Android'de verir): AppGallery içerik sağlayıcısının
     /// (<c>content://com.huawei.appmarket.commondata/item/5</c>) yalnız <c>referrer</c> sütununu döndürür, yoksa <c>null</c>. Ham dizgi
     /// yalnız çekirdeğe verilir, izin listesinden geçer ve saklanmaz.
@@ -172,7 +278,8 @@ namespace Feralin.Unity
         /// <param name="huawei">AppGallery okuyucusu; yoksa <c>null</c>. Okuma hatası kanıt yok sayılır.</param>
         public static AttributionParams Resolve(string playRaw, IHuaweiReferrerSource huawei)
         {
-            var play = playRaw == null ? null : AttributionParams.ParseQuery(playRaw);
+            // Google Ads tıklama kimlikleri (gclid, gbraid, wbraid) yalnız Play referrer'ından okunur; AppGallery'de anlamsızdır.
+            var play = playRaw == null ? null : AttributionParams.ParseQuery(playRaw, googleClickIds: true);
             if ((play != null && !play.IsEmpty && !play.IsPlayOrganicDefault) || huawei == null)
             {
                 return play;

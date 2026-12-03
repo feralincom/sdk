@@ -293,6 +293,15 @@ struct FGuid {
   }
 };
 
+// Gerçek motorda FPlatformProperties::IniPlatformName() `const char*`, FPlatformMisc::GetOSVersion() FString döner.
+struct FPlatformProperties {
+  static const char* IniPlatformName() { return "TaklitPlatform"; }
+};
+
+struct FPlatformMisc {
+  static FString GetOSVersion() { return FString("12.3.4"); }
+};
+
 struct FPlatformTime {
   static double& Now() {
     static double now = 1000.0;

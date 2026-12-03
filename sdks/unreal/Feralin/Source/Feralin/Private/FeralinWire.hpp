@@ -984,6 +984,39 @@ class EventCore {
   // Üretici sürekli ekliyorsa gönderim döngüsü sonsuz olmasın: kuyruk sınırı kadar olay + bir tur.
   int max_rounds() const { return queue_limit_ / batch_size_ + 2; }
 
+  // Kuyruktaki ve sabitlenmiş (yeniden denenecek) olayların gövdesini yeniden yazar: fn nullopt dönerse olay atılır, yeni metin dönerse
+  // gövde değişir. Sabitlenmiş batch'te olay atılırsa kimlik kümesi değişir; batch yeni anahtarla kurulsun diye sabitleme kalkar. Değişen
+  // kimliklerin son hâli `kept` (sırayla) ve atılanlar `removed` ile döner.
+  template <class Fn>
+  bool rewrite_queued(Fn fn, std::vector<QueuedEvent>& kept, std::vector<std::string>& removed) {
+    bool changed = false;
+    const auto apply = [&](auto& items) {
+      for (auto it = items.begin(); it != items.end();) {
+        const std::optional<std::string> clean = fn(it->json);
+        if (!clean) {
+          removed.push_back(it->id);
+          it = items.erase(it);
+          changed = true;
+          continue;
+        }
+        if (*clean != it->json) {
+          it->json = *clean;
+          changed = true;
+        }
+        ++it;
+      }
+    };
+    const std::size_t pinned_before = pinned_.size();
+    apply(pinned_);
+    apply(queue_);
+    if (has_pinned_ && pinned_.size() != pinned_before) {
+      has_pinned_ = false;
+      pinned_.clear();
+    }
+    if (changed) kept.assign(queue_.begin(), queue_.end());
+    return changed;
+  }
+
   // analytics false ise bekleyen olaylar atılır ve yeni olay üretilmez.
   void set_consent(const Consent& next) {
     consent_ = next;

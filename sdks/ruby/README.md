@@ -4,7 +4,7 @@ Feralin toplayıcısına (`POST /v1/batch`) sunucu tarafından olay gönderen Ru
 
 ## Durum
 
-RubyGems'te yayında: `gem install feralin` (0.1.0, 19 Kasım 2026).
+RubyGems'te yayında: `gem install feralin` (0.1.0, 19 Kasım 2026). Bu kaynak `0.2.0` yayın adayıdır, henüz yayımlanmadı.
 
 Yalnız Ruby 3.3.12 (Windows, `x64-mingw-ucrt`), Rails 8.1.4.1 ve rack 3.2.8 ile koşuldu; `required_ruby_version` 3.0'a izin verse de daha eski Ruby, Rails ve rack sürümleri denenmedi. Puma ve Unicorn altında çalıştırılmadı. Gerçek `Process.fork` testi Windows'ta atlanır; çatallanma orada pid değişimi taklit edilerek sınanır, gerçek çatallanma Linux'ta henüz koşulmadı.
 
@@ -15,7 +15,7 @@ Yayın öncesi, depodan paketleyip kurun:
 ```bash
 cd sdks/ruby
 gem build feralin.gemspec
-gem install --local feralin-0.1.0.gem
+gem install --local feralin-0.2.0.gem
 ```
 
 ## En kısa örnek
@@ -53,6 +53,14 @@ Geri çekilme 1 sn ile 30 sn arasında üsteldir, yarım jitter eklenir ve `Retr
 - `advertising` doğru değilse `fr_click` olaydan çıkarılır.
 - `client.set_consent(Feralin::Consent.new)` bekleyen olayları siler ve olay başına verilen izni de geçersiz kılar.
 - `client.track("olay", nil, consent: izin)` yalnız o olayın iznidir. Çok kullanıcılı sunucuda izin ve kimliği istek başına tutun; `client.identify` süreçteki bütün isteklere uygulanır.
+
+## E-posta ve telefon özeti (reklam ağı eşleşmesi)
+
+```ruby
+client.track("sign_up", nil, user_id: "user_42", consent: izin, user_data: { email: eposta, phone: "+905551112233" })
+```
+
+Değer bu süreçte normalize edilir, SHA-256 ile özetlenir ve atılır: kuyruğa, günlüğe ve ağa düz değer yazılmaz. Özet yalnız `advertising` doğruyken üretilir ve olaya `fr_user_data` olarak eklenir (`em`, gmail için `em_google`, E.164 `ph`, `+`suz `ph_digits`). İzin yoksa, `fr_` sistem olaylarında ya da olayda 100 özellik varsa eklenmez; çağıranın verdiği `fr_user_data` özelliği düşer. `track_revenue` ve Rack `tracker` de `user_data` alır. Telefonu ülke koduyla (`+90…`) verin. Kurallar Web ve Node SDK ile aynıdır (ortak vektörler `packages/sdk-web/test/user-data-vectors.json`). Toplayıcı özeti olay deposuna yazmaz. 0.2.0 adayında; yayımlı 0.1.0'da yoktur.
 
 ## Rack
 

@@ -6,6 +6,7 @@ import com.feralin.android.DeferredDeepLinkStatus
 import com.feralin.android.FeralinConfig
 import com.feralin.android.FeralinStatus
 import com.feralin.android.FlushResult
+import com.feralin.android.UserData
 import org.json.JSONObject
 import java.io.IOException
 import java.util.concurrent.atomic.AtomicBoolean
@@ -60,6 +61,8 @@ internal class FeralinEngine(
     private var installId: String? = null
     // Her olaya eklenen uygulama özellikleri: yalnız bellekte, değişmez harita olarak değiştirilir; olayın kendi özelliği önce gelir.
     @Volatile private var globalProperties: Map<String, Any?> = emptyMap()
+    // E-posta/telefon özetleri (yalnız SHA-256); bellekte tutulur, depoya yalnız reklam izinli olayın içinde girer.
+    @Volatile private var userDataHashes: Map<String, String>? = null
     // Önceki açılışın ANR/yerel çökme kayıtları: izin kararı gelene kadar bellekte bekler.
     private var pendingExits: List<Pair<Map<String, Any?>, Long>>? = null
     private var pendingExitMarker: Long? = null
@@ -144,6 +147,7 @@ internal class FeralinEngine(
         rawConsent = value
         val safe = childSafe(value)
         consent = safe
+        if (!advertisingAllowed) userDataHashes = null
         // Silme durum sırasında yapılır; getStatus ret anından itibaren doğru görünür.
         if (!safe.analytics) queuedSnapshot = 0
         state.execute { applyConsent(aged(safe)) }
@@ -153,6 +157,7 @@ internal class FeralinEngine(
         if (value.analytics) {
             anonymousId?.let { store.put(KEY_ANONYMOUS_ID, it) }
             if (value.advertising != true) {
+                userDataHashes = null
                 stripQueuedAttribution(value)
                 linkEvidence = null
                 store.remove(KEY_DEFERRED_DEEP_LINK)
@@ -212,9 +217,15 @@ internal class FeralinEngine(
         }
     }
 
-    fun identify(id: String) {
+    /**
+     * Kullanıcı kimliği. Kimlik değişirse önceki kullanıcının özeti silinir. [userData] verildiyse özet yalnız reklam izni varken ve çocuk
+     * kipi kapalıyken üretilir; aksi hâlde düz değer okunmadan bırakılır.
+     */
+    fun identify(id: String, userData: UserData? = null) {
         if (id.isEmpty() || id.length > MAX_ID_LENGTH) return
+        if (id != userId) userDataHashes = null
         userId = id
+        if (userData != null) userDataHashes = if (advertisingAllowed && !config.childDirected) UserDataHash.hash(userData) else null
     }
 
     /**
@@ -222,6 +233,7 @@ internal class FeralinEngine(
      */
     fun reset() {
         userId = null
+        userDataHashes = null
         globalProperties = emptyMap()
         state.execute {
             installId = null
@@ -287,11 +299,19 @@ internal class FeralinEngine(
         }
         val at = clock()
         val id = Ulid.next(at)
-        val own = EventJson.sanitize(properties)
-        // Global özellikler `fr_` sistem olaylarına eklenmez (ortak kural, ProfileRules).
-        val clean = if (ProfileRules.acceptsGlobalProperties(name)) withGlobals(own) else own
+        // Özet alanı yalnız SDK'nın ürettiği özeti taşır: uygulamanın aynı adla verdiği (düz olabilecek) değer düşer.
+        val own = EventJson.sanitize(properties) - UserDataHash.PROPERTY
+        // Global özellikler ve özet `fr_` sistem olaylarına eklenmez (ortak kural, ProfileRules).
+        val clean = if (ProfileRules.acceptsGlobalProperties(name)) withUserData(withGlobals(own)) else own
         state.execute { produce(id, name, at, clean, null) }
         return id
+    }
+
+    /** Özet yalnız reklam izniyle ve şemanın 100 özellik sınırı içinde eklenir; izin kuyruğa yazılırken yeniden denetlenir. */
+    private fun withUserData(properties: Map<String, Any?>): Map<String, Any?> {
+        val hashes = userDataHashes ?: return properties
+        if (!advertisingAllowed || properties.size >= EventJson.MAX_PROPERTIES) return properties
+        return properties + (UserDataHash.PROPERTY to hashes)
     }
 
     /** Olayın kendi özellikleri önce gelir; global özellik yalnız boş anahtara ve 100 özellik sınırı içinde eklenir. */
@@ -628,6 +648,9 @@ internal class FeralinEngine(
             null
         }
         if (os != null && OS_VERSION_PATTERN.matches(os)) props[PROP_OS_VERSION] = os
+        // İşletim sistemi: bu çekirdek yalnız Android'de çalışır. Sarmalayıcılar (React Native…) `platform` alanında kendi adını
+        // taşıdığı için sunucu uygulama olayının işletim sistemini buradan okur (reklam ağına uygulama olayı gönderimi).
+        props[PROP_OS_NAME] = OS_NAME_ANDROID
         if (allowed) {
             // Meta reklamından gelen kurulumun şifreli kampanya verisi; sunucu projenin anahtarıyla çözer, burada açılmaz.
             val meta = try {
@@ -715,8 +738,12 @@ internal class FeralinEngine(
     ) {
         val current = consent
         if (current?.analytics != true) return
-        // Son güvence: uygulamanın kendi verdiği özellik dahil, fr_click izinsiz hiçbir olaya girmez.
-        val consented = if (current.advertising == true) properties else properties - PROP_FR_CLICK
+        // Son güvence: uygulamanın kendi verdiği özellik dahil, fr_click ve referrer'ın Google tıklama kimlikleri izinsiz atıf olayına girmez.
+        val consented = when {
+            current.advertising == true -> properties
+            name == EVENT_FIRST_OPEN || name == EVENT_DEEP_LINK -> properties - PROP_FR_CLICK - AttributionParams.GOOGLE_REFERRER_KEYS
+            else -> properties - PROP_FR_CLICK - UserDataHash.PROPERTY
+        }
         // Yapılandırmadaki kod ilk olaya eklenir. Sarmalayıcılar (React Native, Unity) kodu olay özelliği olarak da verebilir; o dokunulmadan geçer.
         val code = pendingInstallCode
         val withCode = if (code != null) consented + (PROP_INSTALL_CODE to code) else consented
@@ -969,6 +996,8 @@ internal class FeralinEngine(
         const val PROP_FOLLOW_UP = "consent_followup"
         const val PROP_CONSENT_AT = "consent_at"
         const val PROP_OS_VERSION = "os_version"
+        const val PROP_OS_NAME = "os_name"
+        const val OS_NAME_ANDROID = "android"
         const val EVENT_PUSH_TOKEN = "fr_push_token"
         const val PROP_PUSH_TOKEN = "push_token"
         /** FCM kayıt belirteci biçimi (sunucu ve toplayıcıdaki denetimle aynı). */

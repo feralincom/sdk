@@ -1,8 +1,8 @@
-// JS yüzeyi: doğrulama burada, davranış Android çekirdeğindedir (kuyruk, izin, idempotency, geri çekilme). Hiçbir metot
-// uygulamaya hata fırlatmaz ve reddedilen Promise döndürmez. Yerel modül yoksa (iOS, bağlanmamış paket) SDK kapalı kalır.
+// JS yüzeyi: doğrulama burada, davranış yerel çekirdektedir (Android: sdks/android, iOS: sdks/swift; kuyruk, izin, idempotency, geri
+// çekilme). Hiçbir metot uygulamaya hata fırlatmaz ve reddedilen Promise döndürmez. Yerel modül yoksa (bağlanmamış paket) SDK kapalı kalır.
 
 export const SDK_NAME = "@feralin/react-native";
-export const SDK_VERSION = "0.3.0";
+export const SDK_VERSION = "0.4.0";
 
 import {
   AD_REVENUE_EVENT_NAME,
@@ -59,10 +59,10 @@ export interface FeralinConfig {
   autoCaptureDeepLinks?: boolean;
   /**
    * Fera Fly kısa link hostları (varsayılan `["fera.fly"]`). Bu hostlardan birine ya da alt alanına (`marka.fera.fly`) ait adresle açılışta
-   * Android çekirdeği linki yönlendiriciden çözümler. Markalı alanınız varsa listeye ekleyin. En çok 20 host.
+   * yerel çekirdek linki yönlendiriciden çözümler. Markalı alanınız varsa listeye ekleyin. En çok 20 host.
    */
   shortLinkHosts?: string[];
-  /** true ise Logcat'e olay adı ve durum kodu yazılır; anahtar ve özellik değeri yazılmaz. */
+  /** true ise Logcat'e (iOS'ta sistem günlüğüne) olay adı ve durum kodu yazılır; anahtar ve özellik değeri yazılmaz. */
   debug?: boolean;
   /** Uygulama sürümü (≤ 32); yalnız `fr_error` olaylarının `app_version` alanı için JS tarafında kullanılır, yerel katmana gitmez. */
   appVersion?: string;
@@ -77,12 +77,107 @@ export interface FeralinConfig {
    */
   metaAppId?: string;
   /**
-   * SDK imza anahtarı (panelde Atıf > Dolandırıcılık koruması). Verilirse Android çekirdeği ilk açılış ve link açılışı olaylarını imzalar
+   * SDK imza anahtarı (panelde Atıf > Dolandırıcılık koruması). Verilirse yerel çekirdek ilk açılış ve link açılışı olaylarını imzalar
    * (`fr_sig`); sunucu imzasız ya da bozuk imzalı kurulumu projenin kuralına göre işaretler ya da reddeder. Biçimi geçersiz anahtar
    * yapılandırma hatasıdır: `initialize` false döner. Anahtar uygulamaya gömülüdür; sürüm başına ayrı anahtar üretip eskisini panelden
    * iptal edebilirsiniz. Değer loglanmaz.
    */
   signingKey?: SigningKey;
+  /**
+   * Atıf API'si (yalnız iOS; Android'de etkisizdir, orada Play Install Referrer yolu kullanılır). `bindInstall` (AdServices token'ı),
+   * `consumeDeferredDeepLink` ve `skan` bu adresi ister. `apiUrl` API kökü, `projectId` panelde görünen proje kimliğidir.
+   */
+  attribution?: { apiUrl: string; projectId: string };
+  /**
+   * SKAdNetwork / AdAttributionKit dönüşüm değeri modülü (yalnız iOS; `attribution` ister, yoksa `initialize` false döner). Açıkken
+   * kiracının panelde tanımladığı şema alınır ve izlenen olaylar Apple çağrısına çevrilir. Android'de etkisizdir.
+   */
+  skan?: boolean;
+  /**
+   * StoreKit 2 `Transaction.updates` dinleyicisi (yalnız iOS 15+; varsayılan kapalı). Açıkken Apple'ın doğruladığı işlemler (yenileme,
+   * uygulama dışı satın alma, aile onayı) `feralin_purchase` olarak gönderilir; işlem `finish()` edilmez. Uygulama içinde tamamlanan
+   * satın almayı `trackRevenue` ile bildirin. Android'de etkisizdir (Play Billing otomatik yakalanmaz).
+   */
+  captureStoreKitTransactions?: boolean;
+  /**
+   * Çocuklara yönelik uygulama (COPPA ve benzeri kurallar). `true` ise reklam ölçümü ve kişiselleştirme izni uygulama ne verirse versin
+   * kapalı sayılır: tıklama kimliği, mağaza yönlendiricileri, reklam kimliği ve e-posta/telefon özeti kullanılmaz. Panelde projenin
+   * "Çocuklara yönelik uygulama" ayarı ayrıca açılmalıdır.
+   */
+  childDirected?: boolean;
+  /**
+   * Reklam ölçümü izninin geçerlilik süresi (gün, 1-3650 tam sayı). İzin bu süreden eskiyse yeniden sorulana kadar verilmemiş sayılır
+   * (`getStatus().advertisingConsentExpired`); kullanıcı yeniden onaylayınca `confirmAdvertisingConsent()` çağrılır. Aralık dışı değer
+   * yapılandırma hatasıdır: `initialize` false döner.
+   */
+  consentMaxAgeDays?: number;
+  /**
+   * Google reklam kimliğini topla (yalnız Android; varsayılan kapalı). Kimlik yalnız reklam ölçümü izni açıkken, `childDirected` kapalıyken
+   * ve kullanıcı reklam kişiselleştirmeyi kapatmamışken ilk açılışta bir kez okunur. `play-services-ads-identifier` kütüphanesini ve
+   * `com.google.android.gms.permission.AD_ID` iznini uygulama ekler. iOS'ta etkisizdir: IDFA için `trackFirstOpen({ advertisingId })`.
+   */
+  collectAdvertisingId?: boolean;
+  /**
+   * İlk açılış olayını (`app_first_open`) SDK kendisi göndersin mi (yalnız iOS; varsayılan `true`). `false` ise uygulama ATT izni
+   * sonuçlandıktan sonra `trackFirstOpen()` çağırır. Android çekirdeği ilk açılışı her zaman kendisi gönderir.
+   */
+  autoTrackFirstOpen?: boolean;
+}
+
+/**
+ * Reklam ağı eşleşmesi için düz e-posta/telefon (`identify(userId, userData)`). Değer yerel çekirdekte normalize edilip SHA-256 ile
+ * özetlenir ve atılır: kuyruğa, diske, loga ve ağa yazılmaz. Telefon ülke koduyla (`+90…`) verilmelidir.
+ */
+export interface UserData {
+  email?: string;
+  phone?: string;
+}
+
+/** `trackFirstOpen` seçenekleri (yalnız iOS). */
+export interface FirstOpenOptions {
+  /**
+   * IDFA. SDK AdSupport'a bağlanmaz ve kimliği okumaz: uygulama ATT izni `authorized` olduktan sonra verir. Yalnız reklam ölçümü izni
+   * açıkken gider; UUID olmayan ve sıfırlanmış değer düşer.
+   */
+  advertisingId?: string;
+}
+
+/** ATT durumu (`getTrackingAuthorizationStatus`). Android'de ve yerel modül yokken `unavailable`. */
+export type TrackingAuthorizationStatus = "not_determined" | "restricted" | "denied" | "authorized" | "unavailable";
+
+/** Tek bir Apple çerçevesine yapılan dönüşüm değeri çağrısının sonucu. `called` atıf gerçekleşti demek değildir: yalnız çağrı hatasız döndü. */
+export type ConversionOutcome =
+  | "called"
+  | "not_supported"
+  | "not_requested"
+  | "skipped_no_consent"
+  | "failed"
+  | "invalid"
+  | "not_initialized";
+
+export interface ConversionValueInput {
+  /** İnce değer, 0-63 tam sayı. */
+  fine: number;
+  /** Kaba değer (varsayılan `low`). */
+  coarse?: "low" | "medium" | "high";
+  /** Postback penceresini kilitler (varsayılan false). */
+  lock?: boolean;
+}
+
+export interface ConversionUpdate {
+  adAttributionKit: ConversionOutcome;
+  skAdNetwork: ConversionOutcome;
+}
+
+/** Kaldırma ölçümü bildiriminin veri anahtarı (Android `FeralinEngine.UNINSTALL_CHECK_KEY`, Swift `isUninstallCheck` ile aynı). */
+export const UNINSTALL_CHECK_KEY = "fr_uninstall_check";
+const PUSH_TOKEN = /^[A-Za-z0-9:_\-.=]{20,4096}$/;
+const APNS_TOKEN = /^(?:[0-9a-fA-F]{2}){16,100}$/;
+const CONVERSION_OUTCOMES: readonly string[] = ["called", "not_supported", "not_requested", "skipped_no_consent", "failed", "invalid", "not_initialized"];
+
+/** Gelen bildirim Feralin'in kaldırma ölçümü bildirimi mi? `true` ise uygulama bildirimi yok saymalıdır (içeriksiz, sessiz bildirimdir). */
+export function isUninstallCheck(data: unknown): boolean {
+  return typeof data === "object" && data !== null && (data as Record<string, unknown>)[UNINSTALL_CHECK_KEY] === "1";
 }
 
 /** SDK imza anahtarı: `id` panelde görünen kimlik (`sgn_…`), `secret` üretildiği anda bir kez gösterilen değer (`fsk_…`, 16-200 karakter). */
@@ -137,10 +232,12 @@ export interface FlushResult {
 
 /**
  * Ertelenmiş derin bağlantı sonucu. `path` dışarıdan gelen veridir: uygulama kendi yönlendirme tablosuyla eşleştirmelidir.
- * `not_supported`: iOS'ta App Store parametreyi kuruluma taşımaz, parmak iziyle eşleştirme yasaktır.
+ * iOS'ta App Store parametreyi kuruluma taşımaz ve parmak iziyle eşleştirme yasaktır: karar yalnız sunucudaki kesin kanıttan
+ * (kurulum kimliğine bağlı tıklama, AdServices) gelir; kanıt yoksa `none` döner. `pending` (karar henüz yazılmadı, sonra yeniden
+ * sorulabilir), `not_configured` (`attribution` verilmedi) ve `failed` yalnız iOS'ta, `not_supported` yerel modül yokken döner.
  */
 export interface DeferredDeepLink {
-  status: "delivered" | "none" | "consent_required" | "not_supported" | "not_initialized";
+  status: "delivered" | "none" | "consent_required" | "not_supported" | "not_initialized" | "pending" | "not_configured" | "failed";
   path: string | null;
 }
 
@@ -165,6 +262,8 @@ export interface FeralinStatus {
   version: string;
   queued: number;
   consent: Consent | null;
+  /** Reklam ölçümü izninin süresi doldu (`consentMaxAgeDays`); uygulama kullanıcıya yeniden sormalı. */
+  advertisingConsentExpired: boolean;
   anonymousId: string | null;
   sessionId: string | null;
   userId: string | null;
@@ -194,8 +293,8 @@ export interface RevenueInput {
 }
 
 /**
- * Kurulum kimliği bağlama sonucu (F3-E02-T02, ADR-0007). Yalnız iOS'ta anlamlıdır: AdServices token'ını Swift SDK ya da iOS yerel
- * modülü alır. Android'de Play Install Referrer yolu kullanılır; iOS dışında ve yerel iOS modülü yokken `unsupported`.
+ * Kurulum kimliği bağlama sonucu (F3-E02-T02, ADR-0007). Yalnız iOS'ta anlamlıdır: AdServices token'ını iOS yerel modülü (Swift
+ * çekirdeği) alır. Android'de Play Install Referrer yolu kullanılır ve sonuç `unsupported` olur. Kesin tekil atıf iddiası değildir.
  */
 export interface InstallBinding {
   status:
@@ -211,7 +310,7 @@ export interface InstallBinding {
   installId: string | null;
 }
 
-/** Yerel modülün JS'e açtığı yüzey (FeralinReactModule.kt). */
+/** Yerel modülün JS'e açtığı yüzey (Android: FeralinReactModule.kt, iOS: FeralinReactNative.swift ve .m). */
 export interface NativeBridge {
   initialize(config: Record<string, unknown>): Promise<boolean>;
   setConsent(consent: Record<string, unknown>): void;
@@ -219,13 +318,25 @@ export interface NativeBridge {
   track(name: string, properties: Record<string, unknown> | null): Promise<string | null>;
   screen(name: string, properties: Record<string, unknown> | null): Promise<string | null>;
   identify(userId: string): void;
+  /** Düz e-posta/telefonu yerel çekirdeğe verir; özet çekirdekte üretilir. */
+  identifyWithUserData?(userId: string, userData: Record<string, unknown>): void;
+  confirmAdvertisingConsent?(): void;
+  /** Yalnız iOS yerel modülünde: ilk açılış olayı (kurulum başına bir kez). */
+  trackFirstOpen?(options: Record<string, unknown>): Promise<string | null>;
   reset(): void;
   flush(): Promise<Record<string, unknown>>;
   getStatus(): Promise<Record<string, unknown>>;
   consumeDeferredDeepLink?(): Promise<Record<string, unknown> | null>;
   handleShortLink?(url: string): Promise<Record<string, unknown> | null>;
-  /** Yalnız iOS yerel modülünde olur (henüz yok): AdServices token'ını alır, gönderir ve kurulum kimliğini döndürür. */
+  setPushToken?(token: string): Promise<string | null>;
+  trackPushOpen?(data: Record<string, string>): Promise<string | null>;
+  resolveTrackedLink?(url: string): Promise<string | null>;
+  /** Yalnız iOS yerel modülünde: AdServices token'ını alır, gönderir ve kurulum kimliğini döndürür. */
   bindInstall?(): Promise<Record<string, unknown> | null>;
+  /** Yalnız iOS yerel modülünde: ATT durumu (izin penceresi açılmaz). */
+  getTrackingAuthorizationStatus?(): Promise<string | null>;
+  /** Yalnız iOS yerel modülünde: SKAdNetwork / AdAttributionKit dönüşüm değeri. */
+  updateConversionValue?(options: Record<string, unknown>): Promise<Record<string, unknown> | null>;
 }
 
 const NO_FLUSH: Readonly<FlushResult> = Object.freeze({ sent: 0, accepted: 0, rejected: 0, status: 0, batchId: null });
@@ -344,6 +455,7 @@ export function createFeralin(native: NativeBridge | null | undefined, os: strin
     version: SDK_VERSION,
     queued: 0,
     consent: null,
+    advertisingConsentExpired: false,
     anonymousId: null,
     sessionId: null,
     userId: null,
@@ -424,6 +536,24 @@ export function createFeralin(native: NativeBridge | null | undefined, os: strin
         }
         payload.signingKey = { id: config.signingKey.id, secret: config.signingKey.secret };
       }
+      // Yalnız iOS çekirdeği okur; Android köprüsü bu alanları yok sayar.
+      const attribution = config.attribution;
+      if (attribution && typeof attribution === "object" && typeof attribution.apiUrl === "string" && /^https?:\/\//.test(attribution.apiUrl) && typeof attribution.projectId === "string" && attribution.projectId.length > 0) {
+        payload.attribution = { apiUrl: attribution.apiUrl, projectId: attribution.projectId };
+      }
+      if (config.skan === true) payload.skan = true;
+      if (config.captureStoreKitTransactions === true) payload.captureStoreKitTransactions = true;
+      for (const field of ["childDirected", "collectAdvertisingId", "autoTrackFirstOpen"] as const) {
+        if (typeof config[field] === "boolean") payload[field] = config[field];
+      }
+      if (config.consentMaxAgeDays !== undefined && config.consentMaxAgeDays !== null) {
+        // Geçersiz süre sessizce düşürülmez: izin süresiz sayılırdı.
+        if (!Number.isInteger(config.consentMaxAgeDays) || config.consentMaxAgeDays < 1 || config.consentMaxAgeDays > 3650) {
+          unavailable = "consentMaxAgeDays 1-3650 olmalı";
+          return false;
+        }
+        payload.consentMaxAgeDays = config.consentMaxAgeDays;
+      }
       if (typeof config.appVersion === "string" && config.appVersion.length > 0 && config.appVersion.length <= 32) appVersion = config.appVersion;
       initialized = await guard(false, () => native.initialize(payload));
       unavailable = initialized ? null : "yerel başlatma başarısız";
@@ -455,10 +585,31 @@ export function createFeralin(native: NativeBridge | null | undefined, os: strin
       return guard(null, () => bridge.screen(name, cleanProperties(properties)));
     },
 
-    /** Uygulamanın kendi kullanıcı kimliği (≤128 karakter). E-posta veya telefon vermeyin. */
-    identify(userId: string): void {
+    /** Kullanıcı reklam ölçümü iznini yeniden onayladı: izin zamanı yenilenir. `consentMaxAgeDays` verilmemişse etkisizdir. */
+    confirmAdvertisingConsent(): void {
       const bridge = ready();
-      if (bridge && typeof userId === "string" && userId.length > 0 && userId.length <= 128) fire(() => bridge.identify(userId));
+      if (bridge && typeof bridge.confirmAdvertisingConsent === "function") fire(() => bridge.confirmAdvertisingConsent!());
+    },
+
+    /**
+     * Uygulamanın kendi kullanıcı kimliği (≤128 karakter). `userId` olarak e-posta veya telefon vermeyin.
+     *
+     * `userData` isteğe bağlıdır: e-posta/telefon cihazda, yerel çekirdekte özetlenir ve yalnız özet, `fr_` sistem olayları dışındaki
+     * olaylara `fr_user_data` olarak eklenir. Yalnız reklam ölçümü izni açıkken çalışır; izin yoksa, izin süresi dolduysa ya da
+     * `childDirected` açıksa hiçbir şey üretilmez (izin sonradan verilirse yeniden çağırın). Özet bellekte tutulur; izin geri çekilince,
+     * kullanıcı değişince ve `reset()` ile silinir.
+     */
+    identify(userId: string, userData?: UserData): void {
+      const bridge = ready();
+      if (!bridge || typeof userId !== "string" || userId.length === 0 || userId.length > 128) return;
+      if (userData === undefined || userData === null || typeof bridge.identifyWithUserData !== "function") {
+        fire(() => bridge.identify(userId));
+        return;
+      }
+      const data: Record<string, unknown> = {};
+      if (typeof userData.email === "string") data.email = userData.email;
+      if (typeof userData.phone === "string") data.phone = userData.phone;
+      fire(() => bridge.identifyWithUserData!(userId, data));
     },
 
     /**
@@ -590,8 +741,9 @@ export function createFeralin(native: NativeBridge | null | undefined, os: strin
     },
 
     /**
-     * AdServices token'ını gönderir ve kurulum kimliğini döndürür (ADR-0007). Yalnız iOS yerel modülü bunu sağlar; Android'de Play
-     * Install Referrer yolu kullanılır, modül yokken `unsupported` döner. Müşteri `installId`'yi kendi sunucusuna iletip
+     * AdServices token'ını gönderir ve kurulum kimliğini döndürür (ADR-0007). Yalnız iOS yerel modülü bunu sağlar ve `attribution`
+     * yapılandırması ister (`not_configured`); reklam ölçümü izni ya da ATT izni yoksa `skipped_no_consent` döner ve kimlik üretilmez.
+     * Android'de Play Install Referrer yolu kullanılır, sonuç `unsupported` olur. Müşteri `installId`'yi kendi sunucusuna iletip
      * `account-links` ucunu gizli anahtarla çağırır.
      */
     async bindInstall(): Promise<InstallBinding> {
@@ -601,6 +753,86 @@ export function createFeralin(native: NativeBridge | null | undefined, os: strin
       const raw = await guard<Record<string, unknown> | null>(null, () => bridge.bindInstall!());
       if (!raw || typeof raw.status !== "string") return { status: "not_initialized", installId: null };
       return { status: raw.status as InstallBinding["status"], installId: typeof raw.installId === "string" ? raw.installId : null };
+    },
+
+    /**
+     * Push belirtecini bildirir (kaldırma ölçümü): `fr_push_token` olayı. Android'de Firebase Cloud Messaging kayıt belirteci, iOS'ta
+     * APNs cihaz belirtecinin onaltılı yazımı verilir. Belirteç olay deposuna yazılmaz; panelde kaldırma ölçümü açık değilse sunucu
+     * saklamaz. Aynı belirteç süreçte ikinci kez gönderilmez. Olay kimliği; biçim bozuksa, izin yoksa ya da tekrar ise `null`.
+     */
+    setPushToken(token: string): Promise<string | null> {
+      const bridge = ready();
+      if (!bridge?.setPushToken || typeof token !== "string") return Promise.resolve(null);
+      const value = token.trim();
+      if (!PUSH_TOKEN.test(value) || (os === "ios" && !APNS_TOKEN.test(value))) return Promise.resolve(null);
+      return guard(null, () => bridge.setPushToken!(value));
+    },
+
+    /**
+     * Push bildirimine dokunarak açılışı bildirir (`fr_push_open`). Bildirim verisindeki `utm_*` ve `fr_push_id` alanları taşınır
+     * (kapalı liste yerel çekirdektedir); başlık, gövde ve öteki veri gitmez, kampanya bilgisi yoksa `utm_medium=push` yazılır.
+     * Kaldırma ölçümü bildirimi açılış sayılmaz (`null`).
+     */
+    trackPushOpen(data: Record<string, unknown> | null | undefined): Promise<string | null> {
+      const bridge = ready();
+      if (!bridge?.trackPushOpen || typeof data !== "object" || data === null || isUninstallCheck(data)) return Promise.resolve(null);
+      const strings: Record<string, string> = {};
+      for (const [key, value] of Object.entries(data)) {
+        if (typeof value === "string") strings[key] = value;
+      }
+      return guard(null, () => bridge.trackPushOpen!(strings));
+    },
+
+    isUninstallCheck,
+
+    /**
+     * E-posta servis sağlayıcısının tıklama izleme adresini (SendGrid, Iterable, Braze, Klaviyo…) Feralin kısa linkine çözer. Uygulama
+     * ESP alanından açıldığında çağrılır; dönen adres `handleShortLink` ile işlenir. Yönlendirmeler izlenmeden en çok dört adım okunur,
+     * yalnız https izlenir; çözülemezse özgün adres döner. İzin ve `initialize` gerektirmez, olay üretmez.
+     */
+    async resolveTrackedLink(url: string): Promise<string> {
+      if (typeof url !== "string") return "";
+      if (!native?.resolveTrackedLink || url.length === 0 || url.length > 2048 || !/^https:\/\//i.test(url)) return url;
+      const resolved = await guard<string | null>(null, () => native.resolveTrackedLink!(url));
+      return typeof resolved === "string" && resolved.length > 0 ? resolved : url;
+    },
+
+    /**
+     * ATT (App Tracking Transparency) durumu; yalnız iOS. SDK izin penceresi açmaz: `NSUserTrackingUsageDescription` ve zamanlama
+     * uygulamanındır. `authorized` değilse reklam ölçümü izni verilmiş olsa da reklam verisi çıkmaz. Android'de `unavailable`.
+     */
+    async getTrackingAuthorizationStatus(): Promise<TrackingAuthorizationStatus> {
+      if (!native?.getTrackingAuthorizationStatus) return "unavailable";
+      const raw = await guard<string | null>(null, () => native.getTrackingAuthorizationStatus!());
+      return raw === "not_determined" || raw === "restricted" || raw === "denied" || raw === "authorized" ? raw : "unavailable";
+    },
+
+    /**
+     * Dönüşüm değerini Apple'a bildirir (SKAdNetwork iOS 16.1+, AdAttributionKit iOS 17.4+); yalnız iOS. Reklam ölçümü izni ya da ATT
+     * izni yoksa çağrı yapılmaz (`skipped_no_consent`). Android'de ve yerel modül yokken iki alan da `not_supported`.
+     */
+    async updateConversionValue(input: ConversionValueInput): Promise<ConversionUpdate> {
+      const both = (outcome: ConversionOutcome): ConversionUpdate => ({ adAttributionKit: outcome, skAdNetwork: outcome });
+      if (!native?.updateConversionValue) return both("not_supported");
+      const bridge = ready();
+      if (!bridge?.updateConversionValue) return both("not_initialized");
+      const coarse = input?.coarse ?? "low";
+      if (!input || !Number.isInteger(input.fine) || input.fine < 0 || input.fine > 63 || !["low", "medium", "high"].includes(coarse)) return both("invalid");
+      const raw = await guard<Record<string, unknown> | null>(null, () => bridge.updateConversionValue!({ fine: input.fine, coarse, lock: input.lock === true }));
+      const outcome = (value: unknown): ConversionOutcome => (typeof value === "string" && CONVERSION_OUTCOMES.includes(value) ? (value as ConversionOutcome) : "failed");
+      return { adAttributionKit: outcome(raw?.adAttributionKit), skAdNetwork: outcome(raw?.skAdNetwork) };
+    },
+
+    /**
+     * İlk açılış olayını gönderir (yalnız iOS, kurulum başına bir kez). Yalnız `autoTrackFirstOpen: false` ile başlatıldıysa gerekir: uygulama
+     * ATT izni sonuçlandıktan sonra çağırır. Android çekirdeği olayı kendisi gönderdiği için orada `null` döner.
+     */
+    trackFirstOpen(options?: FirstOpenOptions): Promise<string | null> {
+      const bridge = ready();
+      if (!bridge || typeof bridge.trackFirstOpen !== "function") return Promise.resolve(null);
+      const args: Record<string, unknown> = {};
+      if (typeof options?.advertisingId === "string") args.advertisingId = options.advertisingId;
+      return guard(null, () => bridge.trackFirstOpen!(args));
     },
 
     /** Çıkış: oturum ve anonim kimlik yenilenir, kuyruk silinir. */
@@ -623,9 +855,9 @@ export function createFeralin(native: NativeBridge | null | undefined, os: strin
     },
 
     /**
-     * Fera Fly kısa linkiyle (ör. `https://marka.fera.fly/kod`) açılışı işler ve uygulamanın açacağı yolu verir. App Link doğrudan açıldığında
-     * yönlendirici atlandığı için Android çekirdeği linki çözümler: derin yol, UTM ve (reklam izni varsa) tıklama kimliği `deep_link_opened`
-     * olayına eklenir. Adres kısa link değilse, çözümlenemezse, analitik izni yoksa ya da yerel modül yoksa (iOS) adresin kendi yolu döner.
+     * Fera Fly kısa linkiyle (ör. `https://marka.fera.fly/kod`) açılışı işler ve uygulamanın açacağı yolu verir. App Link ya da Universal
+     * Link doğrudan açıldığında yönlendirici atlandığı için yerel çekirdek linki çözümler: derin yol, UTM ve (reklam izni varsa) tıklama
+     * kimliği `deep_link_opened` olayına eklenir. Adres kısa link değilse, çözümlenemezse, analitik izni ya da yerel modül yoksa adresin kendi yolu döner.
      * `autoCaptureDeepLinks` açıkken açılış zaten sayılır; bu yöntem o durumda da aynı açılışı ikinci kez saymaz, yalnız yolu verir.
      */
     async handleShortLink(url: string): Promise<ShortLinkOpen> {
@@ -643,7 +875,7 @@ export function createFeralin(native: NativeBridge | null | undefined, os: strin
     },
 
     async consumeDeferredDeepLink(): Promise<DeferredDeepLink> {
-      // Yerel modül yalnız Android'de vardır; köprü yoksa iOS ya da bağlanmamış pakettir, ikisinde de teslim yoktur.
+      // Köprü yoksa paket bağlanmamıştır; teslim yoktur.
       if (!native?.consumeDeferredDeepLink) return { status: "not_supported", path: null };
       const bridge = ready();
       if (!bridge?.consumeDeferredDeepLink) return { status: "not_initialized", path: null };
@@ -664,6 +896,7 @@ export function createFeralin(native: NativeBridge | null | undefined, os: strin
         version: typeof raw.version === "string" ? raw.version : SDK_VERSION,
         queued: typeof raw.queued === "number" ? raw.queued : 0,
         consent: raw.consent && typeof raw.consent === "object" ? (raw.consent as Consent) : null,
+        advertisingConsentExpired: raw.advertisingConsentExpired === true,
         anonymousId: typeof raw.anonymousId === "string" ? raw.anonymousId : null,
         sessionId: typeof raw.sessionId === "string" ? raw.sessionId : null,
         userId: typeof raw.userId === "string" ? raw.userId : null,

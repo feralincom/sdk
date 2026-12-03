@@ -1,16 +1,26 @@
 import Foundation
 
-/// Tel üzerindeki `sdk` alanı. Üstüne kurulan köprüler (Objective-C) kendi adını verir.
+/// Tel üzerindeki `sdk` alanı. Üstüne kurulan köprüler (Objective-C, React Native, Cordova, Capacitor) kendi adını verir.
 public struct SDKIdentity: Equatable, Sendable {
-    public let name: String
-    public let version: String
-
-    public init(name: String, version: String) {
-        self.name = name
-        self.version = version
+    /// Olayın `platform` alanında kendi adını taşıyan resmî sarmalayıcılar (Android çekirdeğindeki `SdkWrapper` karşılığı). İşletim
+    /// sistemini ilk açılıştaki `os_name` söyler. Uygulama kodunda verilmez.
+    public enum WrapperPlatform: String, Sendable {
+        case cordova
+        case capacitor
     }
 
-    public static let swift = SDKIdentity(name: "feralin-swift", version: "0.4.0")
+    public let name: String
+    public let version: String
+    /// nil ise olayın `platform` alanı işletim sistemidir.
+    public let platform: WrapperPlatform?
+
+    public init(name: String, version: String, platform: WrapperPlatform? = nil) {
+        self.name = name
+        self.version = version
+        self.platform = platform
+    }
+
+    public static let swift = SDKIdentity(name: "feralin-swift", version: "0.5.0")
 }
 
 /// UTP v1 toplayıcısına (`POST /v1/batch`) olay gönderen istemci. Kuyruk aktör içinde yaşar; aynı anda tek gönderici çalışır.
@@ -135,7 +145,7 @@ public actor FeralinClient {
 
     private struct QueuedEvent: Sendable {
         let id: String
-        let raw: Data
+        var raw: Data
     }
 
     private let projectKey: String
@@ -149,7 +159,9 @@ public actor FeralinClient {
     private let sdk: SDKIdentity
     /// Hata olayı sınırı ve örneklemesi (`Signals.swift`); aynı dosyadaki uzantı erişsin diye `private` değildir.
     var errorLimiter = ErrorLimiter()
+    /// Çalışılan işletim sistemi (`platformName`). Olayın `platform` alanı sarmalayıcıda farklıdır: `eventPlatform`.
     private let platform: String
+    private let eventPlatform: String
     private let transport: any Transport
     private let now: @Sendable () -> Date
     private let installIDStore: any InstallIDStore
@@ -172,6 +184,8 @@ public actor FeralinClient {
     // araya giren yeni olaylar anahtarı değiştirip ikinci outbox satırı yazdırmaz.
     private var pinned: [QueuedEvent]?
     private var userID: String?
+    /// E-posta/telefon özetleri (yalnız SHA-256); bellekte tutulur, diske yalnız reklam izinli olayın içinde girer.
+    private var userDataHashes: [String: String]?
     // Global özellikler (UTP §8.2): `fr_` ile başlamayan her olaya eklenir; olayın kendi özelliği aynı anahtarda kazanır.
     private var globalProperties: [String: FeralinValue] = [:]
     private var installID: String?
@@ -260,6 +274,10 @@ public actor FeralinClient {
         var restored: [QueuedEvent] = []
         if let store, configuration.consent.analytics {
             restored = store.loadQueue(limit: limit).map { QueuedEvent(id: $0.id, raw: Data($0.raw.utf8)) }
+            // Reklam izni kapalı açılışta önceki oturumdan kalan e-posta/telefon özeti kuyruktan silinir.
+            if !configuration.consent.advertising || configuration.childDirected, Self.stripUserData(&restored) {
+                store.saveQueue(restored.map { PersistedEvent(id: $0.id, raw: String(decoding: $0.raw, as: UTF8.self)) })
+            }
         } else {
             // Analitik izni yoksa önceki oturumdan kalan hiçbir şey tutulmaz ve gönderilmez.
             store?.clearQueue()
@@ -292,7 +310,9 @@ public actor FeralinClient {
         self.timeout = configuration.timeout
         self.attribution = configuration.attribution
         self.sdk = configuration.sdk
-        self.platform = configuration.platformOverride ?? Self.platformName
+        let devicePlatform = configuration.platformOverride ?? Self.platformName
+        self.platform = devicePlatform
+        self.eventPlatform = configuration.sdk.platform?.rawValue ?? devicePlatform
         self.pendingInstallCode = Self.validInstallCode(configuration.installCode)
         self.signingKey = configuration.signingKey
         self.childDirected = configuration.childDirected
@@ -371,16 +391,53 @@ public actor FeralinClient {
             purchaseLedger.removeAll()
             diskStore?.clearPurchaseKeys()
         }
+        dropUserDataIfNotAllowed()
+    }
+
+    /// Reklam izni yoksa (uygulama kararı, ATT, izin süresi ya da çocuk kipi) e-posta/telefon özetini bellekten ve kuyruktan siler.
+    private func dropUserDataIfNotAllowed() {
+        guard !advertisingAllowed else { return }
+        userDataHashes = nil
+        guard Self.stripUserData(&queue) else { return }
+        pinned = nil
+        persistQueue()
+    }
+
+    private static func stripUserData(_ events: inout [QueuedEvent]) -> Bool {
+        var changed = false
+        for index in events.indices {
+            guard let clean = UserDataHash.removing(from: events[index].raw) else { continue }
+            events[index].raw = clean
+            changed = true
+        }
+        return changed
     }
 
     /// Sonraki olaylar için varsayılan `user_id`; nil varsayılanı kaldırır. Yalnız uygulamanın kendi opak kimliği verilir, e-posta verilmez.
+    /// Kimlik değişirse önceki kullanıcının e-posta/telefon özeti silinir.
     public func identify(_ id: String?) throws {
-        userID = try Wire.validateIdentifier(id, field: "user_id")
+        let next = try Wire.validateIdentifier(id, field: "user_id")
+        if next != userID { userDataHashes = nil }
+        userID = next
+    }
+
+    /// Kimliği bildirir ve e-posta/telefonu cihazda özetler; yalnız özet, `fr_` sistem olayları dışındaki olaylara `fr_user_data` olarak
+    /// eklenir. Yalnız reklam ölçümü izni açıkken (ATT dâhil) çalışır; izin yoksa, izin süresi dolduysa ya da `childDirected` açıksa
+    /// hiçbir şey üretilmez (izin sonradan verilirse yeniden çağrılmalıdır). Özet bellekte tutulur; izin geri çekilince, kullanıcı
+    /// değişince ve `reset()` ile silinir. `nil` özeti siler.
+    public func identify(_ id: String, userData: UserData?) throws {
+        try identify(id)
+        guard let userData, userID != nil, advertisingAllowed else {
+            userDataHashes = nil
+            return
+        }
+        userDataHashes = UserDataHash.hash(userData)
     }
 
     /// Kullanıcı kimliğini kaldırır, global özellikleri siler ve kurulum kimliğini yeniler (çıkış senaryosu).
     public func reset() {
         userID = nil
+        userDataHashes = nil
         globalProperties.removeAll()
         installID = nil
         installIDStore.clear()
@@ -430,6 +487,8 @@ public actor FeralinClient {
 
         let name = try Wire.validateEventName(eventName)
         var props = try Wire.validateProperties(properties)
+        // Özet alanı yalnız SDK'nın ürettiği özeti taşır: uygulamanın aynı adla verdiği (düz olabilecek) değer düşer.
+        if props?.removeValue(forKey: UserDataHash.property) != nil, props?.isEmpty == true { props = nil }
         if !globalProperties.isEmpty, !ProfileRules.isSystemEvent(name) {
             var merged = props ?? [:]
             for key in globalProperties.keys.sorted() where merged[key] == nil && merged.count < Wire.maxProperties {
@@ -475,7 +534,7 @@ public actor FeralinClient {
             "event_id": .string(eventID),
             "event_name": .string(name),
             "occurred_at": .string(occurred),
-            "platform": .string(platform),
+            "platform": .string(eventPlatform),
             "schema_version": .int(Int64(Self.schemaVersion)),
             "sdk": .object(["name": .string(sdk.name), "version": .string(sdk.version)]),
             "consent": effective.wire,
@@ -483,7 +542,17 @@ public actor FeralinClient {
         wire["anonymous_id"] = .string(aid)
         if let uid { wire["user_id"] = .string(uid) }
         wire["session_id"] = .string(sid)
-        if let props { wire["properties"] = .object(props) }
+        // E-posta/telefon özeti yalnız reklam izniyle, kimliği bildirilen kullanıcının olayına ve 100 özellik sınırı içinde eklenir; dönüş
+        // değerinde yer almaz.
+        var wireProps = props
+        if !effective.advertising {
+            userDataHashes = nil
+        } else if let hashes = userDataHashes, uid == userID, !ProfileRules.isSystemEvent(name), (props?.count ?? 0) < Wire.maxProperties {
+            var withHashes = props ?? [:]
+            withHashes[UserDataHash.property] = .object(hashes.mapValues { .string($0) })
+            wireProps = withHashes
+        }
+        if let wireProps { wire["properties"] = .object(wireProps) }
         if let contextWire = context?.wire, !contextWire.isEmpty { wire["context"] = .object(contextWire) }
 
         // Serileştirme kuyruğa eklemeden önce yapılır; bozuk bir olay batch'i zehirleyemez.
@@ -859,6 +928,8 @@ public actor FeralinClient {
 
     private func drain(deadline: TimeInterval?) async -> FlushResult {
         var total = FlushResult()
+        // ATT reddi ya da izin süresi dolması kuyruktan sonra olmuş olabilir: özet izin olmadan gönderilmez.
+        dropUserDataIfNotAllowed()
         // Üretici sürekli ekliyorsa döngü sonsuz olmasın: kuyruk sınırı kadar olay + bir tur.
         let maxRounds = queueLimit / batchSize + 2
         for _ in 0..<maxRounds {

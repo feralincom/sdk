@@ -40,6 +40,7 @@ from .profile import (
 from .revenue import PURCHASE_TYPES, RECEIPT_PROVIDERS, REVENUE_EVENT_NAME, Receipt, revenue_properties
 from .transport import Transport, urllib_transport
 from .ulid import ULIDGenerator, is_ulid
+from .user_data import USER_DATA_PROPERTY, UserData, google_email, hash_user_data, normalize_email, normalize_phone
 
 __version__ = SDK_VERSION
 
@@ -79,12 +80,18 @@ __all__ = [
     "TemporaryError",
     "Transport",
     "ULIDGenerator",
+    "USER_DATA_PROPERTY",
     "USER_PROPERTIES_EVENT_NAME",
+    "UserData",
     "UtpEvent",
     "__version__",
     "error_properties",
+    "google_email",
+    "hash_user_data",
     "is_pii_like_key",
     "is_ulid",
+    "normalize_email",
+    "normalize_phone",
     "revenue_properties",
     "sanitize_profile_properties",
     "scrub_error_message",

@@ -428,6 +428,17 @@ class FeralinEngineTest {
     }
 
     @Test
+    fun ilkAcilisIsletimSisteminiTasir() {
+        // Sürüm okunamasa da işletim sistemi bildirilir; sarmalayıcı platformunda da (React Native) aynıdır.
+        val sdk = engine(GRANTED)
+        sdk.flushNow()
+        val first = sentEvents().single()
+        assertEquals("app_first_open", first.getString("event_name"))
+        assertEquals("android", first.props().getString("os_name"))
+        assertFalse(first.props().has("os_version"))
+    }
+
+    @Test
     fun gecersizIsletimSistemiSurumuGonderilmez() {
         osVersionResult = "<script>"
         val sdk = engine(GRANTED)
@@ -538,6 +549,64 @@ class FeralinEngineTest {
         val props = sentEvents().single().props()
         assertEquals("none", props.getString("attribution_source"))
         assertFalse(props.has("utm_source"))
+    }
+
+    @Test
+    fun playReferrerindekiGoogleTiklamaKimlikleriIlkAcilisaEklenir() {
+        // Google Ads uygulama kampanyası: fr_click yok, organik görünümlü UTM olsa bile gclid kanıttır.
+        referrerResult = AttributionParams.parseQuery(
+            "gclid=Cj0KCQiA_abc-1&utm_source=(not%20set)&utm_medium=organic&gbraid=0AAAAA_gb&wbraid=x&gclid=ikinci_1",
+            googleClickIds = true,
+        )
+        val sdk = engine(GRANTED_AD)
+        sdk.flushNow()
+        val event = sentEvents().single()
+        val props = event.props()
+        assertEquals("app_first_open", event.getString("event_name"))
+        assertEquals("play_install_referrer", props.getString("attribution_source"))
+        assertEquals("Cj0KCQiA_abc-1", props.getString("gclid"))
+        assertEquals("0AAAAA_gb", props.getString("gbraid"))
+        assertFalse("desene uymayan değer gitmez", props.has("wbraid"))
+        assertFalse(props.has("fr_click"))
+    }
+
+    @Test
+    fun googleTiklamaKimligiReklamIzniYoksaOkunmazGeriCekilinceSilinir() {
+        referrerResult = AttributionParams.parseQuery("gclid=Cj0K_gizli_1", googleClickIds = true).withReferrerTimestamps(1_762_160_000L, 1_762_160_100L)
+        val withoutAd = engineWith(GRANTED_NO_AD, MemoryEventStore())
+        withoutAd.flushNow()
+        assertFalse(transport.requests.single().body.contains("Cj0K_gizli_1"))
+        assertEquals(0, referrerReads)
+        transport.requests.clear()
+
+        val sdk = engine(GRANTED_AD)
+        worker.drain()
+        assertTrue(store.peek(1).single().payload.contains("Cj0K_gizli_1"))
+        assertTrue("izinle Install Referrer zamanları kimlikle birlikte gider", store.peek(1).single().payload.contains("\"referrer_click_ts\":1762160000"))
+        sdk.setConsent(GRANTED_NO_AD)
+        worker.drain()
+        sdk.flushNow()
+        val event = sentEvents().single()
+        assertEquals("app_first_open", event.getString("event_name"))
+        assertEquals("none", event.props().getString("attribution_source"))
+        assertFalse(transport.requests.single().body.contains("gclid"))
+        assertFalse("izin geri çekilince zamanlar da silinir", transport.requests.single().body.contains("referrer_click_ts") || transport.requests.single().body.contains("install_begin_ts"))
+    }
+
+    @Test
+    fun izinSonradanGelirseGoogleTiklamaKimligiFollowUpOlayindaGider() {
+        referrerResult = AttributionParams.parseQuery("gclid=Cj0K_sonra_1&utm_source=google-play&utm_medium=organic", googleClickIds = true)
+        val sdk = engine(GRANTED)
+        sdk.flushNow()
+        transport.requests.clear()
+        sdk.setConsent(GRANTED_AD)
+        worker.drain()
+        sdk.flushNow()
+        val event = sentEvents().single()
+        assertEquals("deep_link_opened", event.getString("event_name"))
+        assertEquals("play_install_referrer", event.props().getString("attribution_source"))
+        assertEquals("Cj0K_sonra_1", event.props().getString("gclid"))
+        assertEquals(true, event.props().getBoolean("consent_followup"))
     }
 
     @Test
@@ -730,6 +799,9 @@ class FeralinEngineTest {
         val request = transport.requests.single()
         val event = request.events.single()
         assertEquals("react_native", event.getString("platform"))
+        // Sarmalayıcı platformu işletim sistemini söylemez: ilk açılış onu `os_name` ile bildirir.
+        assertEquals("app_first_open", event.getString("event_name"))
+        assertEquals("android", event.props().getString("os_name"))
         assertEquals("@feralin/react-native", event.getJSONObject("sdk").getString("name"))
         assertEquals("9.9.9", event.getJSONObject("sdk").getString("version"))
         assertEquals("@feralin/react-native/9.9.9", request.headers["User-Agent"])
@@ -737,10 +809,41 @@ class FeralinEngineTest {
     }
 
     @Test
+    fun cordovaVeCapacitorKendiPlatformunuTasir() {
+        for (platform in listOf("cordova", "capacitor")) {
+            val ownStore = MemoryEventStore()
+            val ownTransport = FakeTransport()
+            val wrapped = FeralinEngine(
+                config = FeralinConfig("pk_test_unit", "https://collect.example.com", GRANTED, wrapper = SdkWrapper("sarmalayici", "0.1.0", platform)),
+                storeProvider = { ownStore },
+                transport = ownTransport,
+                referrer = { it(null) },
+                appContext = { AppContext("tr-TR", "Europe/Istanbul", "1.2.3", "42") },
+                state = worker,
+                net = worker,
+                clock = { worker.now },
+                random = Random(7),
+            )
+            wrapped.start()
+            worker.drain()
+            wrapped.track("sign_up", null)
+            worker.drain()
+            wrapped.flushNow()
+            val events = ownTransport.requests.flatMap { it.events }
+            assertEquals(listOf("app_first_open", "sign_up"), events.map { it.getString("event_name") })
+            assertEquals(listOf(platform, platform), events.map { it.getString("platform") })
+            // İşletim sistemi kaybolmaz: ilk açılış onu `os_name` ile bildirir.
+            assertEquals("android", events.first().props().getString("os_name"))
+        }
+    }
+
+    @Test
     fun gecersizSarmalayiciReddedilir() {
         val bad = FeralinConfig("pk_test_unit", "https://c.example", wrapper = SdkWrapper("x", "1", "uydurma"))
         assertNotNull(bad.validationError())
-        assertNull(FeralinConfig("pk_test_unit", "https://c.example", wrapper = SdkWrapper("x", "1", "react_native")).validationError())
+        for (platform in listOf("react_native", "cordova", "capacitor")) {
+            assertNull(FeralinConfig("pk_test_unit", "https://c.example", wrapper = SdkWrapper("x", "1", platform)).validationError())
+        }
     }
 
     @Test

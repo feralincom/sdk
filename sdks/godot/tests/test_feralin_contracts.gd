@@ -28,6 +28,8 @@ func _init() -> void:
 	_test_errors_and_session()
 	_test_attribution()
 	_test_bind_install()
+	_test_push()
+	_test_user_data()
 	print("feralin_contracts: %d denetim, %d kaldı" % [_checks, _failures])
 	quit(_failures)
 
@@ -324,6 +326,26 @@ func _test_attribution() -> void:
 	var props: Dictionary = events[0]["properties"]
 	_check(props["attribution_source"] == "play_install_referrer" and props["fr_click"] == "clk_abc" and props["utm_source"] == "google", "referrer kanıtı")
 	_check(not props.has("evil") and not props.has("fr_dl"), "izin listesi dışı parametre yok")
+	_check(not props.has("os_name") and not props.has("os_version"), "işletim sistemi verilmediyse alan yok")
+	# İlk açılış kurulumun işletim sistemini ve sürümünü taşır (reklam izninden bağımsız); sonraki olaya eklenmez.
+	var os_store := _fresh_store("attr_os")
+	os_store.clear()
+	var os_core := _make(os_store, {"os_name": " Android ", "os_version": "14"})
+	os_core.start_attribution(_referrer("", []))
+	os_core.set_consent({"analytics": true, "advertising": false})
+	os_core.track("purchase")
+	var os_events := _events(os_core)
+	_check(os_events.size() == 2 and os_events[0]["event_name"] == "app_first_open" and os_events[0]["platform"] == "godot", "işletim sistemi: ilk açılış")
+	_check(os_events[0]["properties"].get("os_name") == "android" and os_events[0]["properties"].get("os_version") == "14", "işletim sistemi: os_name ve os_version")
+	_check(not os_events[1].get("properties", {}).has("os_name"), "işletim sistemi: yalnız ilk açılışta")
+	# Kurala uymayan değer eklenmez (sunucu da reddederdi).
+	var bad_store := _fresh_store("attr_os_bad")
+	bad_store.clear()
+	var bad_core := _make(bad_store, {"os_name": "win dows", "os_version": "<script>"})
+	bad_core.start_attribution(_referrer("", []))
+	bad_core.set_consent({"analytics": true, "advertising": true})
+	var bad_props: Dictionary = _events(bad_core)[0]["properties"]
+	_check(not bad_props.has("os_name") and not bad_props.has("os_version"), "işletim sistemi: geçersiz değer eklenmez")
 	_check(core.consume_deferred_deep_link() == "/promo/1" and core.consume_deferred_deep_link() == "", "ertelenmiş yol bir kez")
 	# Organik varsayılan kanıt sayılmaz; reklam izni yoksa referrer okunmaz.
 	var organic_store := _fresh_store("attr2")
@@ -341,6 +363,45 @@ func _test_attribution() -> void:
 	_check(plain_calls.is_empty() and _events(plain)[0]["properties"]["attribution_source"] == "none", "reklam izni yok: kanıtsız ve okunmaz")
 	plain.set_consent({"analytics": true, "advertising": true})
 	_check(plain_calls.size() == 1, "sonradan gelen reklam izni referrer'ı bir kez okur")
+	# Google Ads uygulama kampanyası: Play referrer'ındaki gclid/gbraid/wbraid ilk açılışa gider; organik görünümlü UTM ile de kanıttır.
+	var google_store := _fresh_store("attr_google")
+	google_store.clear()
+	var google := _make(google_store)
+	google.start_attribution(_referrer("gclid=Cj0KCQiA_abc-1&utm_source=(not%20set)&utm_medium=organic&gbraid=0AAAAA_gb&wbraid=x&gclid=ikinci_1", []))
+	google.set_consent({"analytics": true, "advertising": true})
+	var gp: Dictionary = _events(google)[0]["properties"]
+	_check(gp["attribution_source"] == "play_install_referrer" and gp.get("gclid") == "Cj0KCQiA_abc-1" and gp.get("gbraid") == "0AAAAA_gb", "google: gclid ve gbraid ilk açılışta")
+	_check(not gp.has("wbraid") and not gp.has("fr_click"), "google: desene uymayan değer gitmez")
+	var late_store := _fresh_store("attr_google_late")
+	late_store.clear()
+	var late := _make(late_store)
+	late.start_attribution(_referrer("gclid=Cj0K_sonra_1", []))
+	late.set_consent({"analytics": true, "advertising": false})
+	late.set_consent({"analytics": true, "advertising": true})
+	var late_events := _events(late)
+	_check(late_events.size() == 2 and not JSON.stringify(late_events[0]).contains("Cj0K_sonra_1"), "google: reklam izni yokken ilk açılışa gitmez")
+	var follow: Dictionary = late_events[late_events.size() - 1]
+	_check(follow["event_name"] == "deep_link_opened" and follow["properties"].get("consent_followup") == true and follow["properties"].get("gclid") == "Cj0K_sonra_1", "google: sonradan gelen izinde follow-up olayında")
+	# Reklam izni sonradan geri çekilirse kuyrukta bekleyen ilk açılış kanıtsız kalır (Android ve Flutter ile aynı kural); diskteki kuyruk da.
+	var withdraw_store := _fresh_store("attr_google_withdraw")
+	withdraw_store.clear()
+	var withdraw := _make(withdraw_store)
+	withdraw.start_attribution(_referrer("fr_click=c_gizli_1&gclid=Cj0K_gizli_2&utm_source=google", []))
+	withdraw.set_consent({"analytics": true, "advertising": true})
+	withdraw.set_consent({"analytics": true, "advertising": false})
+	var withdrawn := _events(withdraw)
+	var withdrawn_text := JSON.stringify(withdrawn)
+	_check(withdrawn.size() == 1 and withdrawn[0]["event_name"] == "app_first_open" and withdrawn[0]["properties"]["attribution_source"] == "none", "izin geri çekme: ilk açılış kalır, kaynak none")
+	_check(not withdrawn_text.contains("c_gizli_1") and not withdrawn_text.contains("Cj0K_gizli_2") and not withdrawn_text.contains("utm_source"), "izin geri çekme: fr_click, gclid ve UTM silinir")
+	_check(withdrawn[0]["consent"]["advertising"] == false and withdrawn[0]["schema_version"] is float and int(withdrawn[0]["schema_version"]) == 1, "izin geri çekme: izin bloğu güncel")
+	var disk_text := JSON.stringify(withdraw_store.load_events())
+	_check(not disk_text.contains("Cj0K_gizli_2") and not disk_text.contains("c_gizli_1"), "izin geri çekme: diskteki kuyruk da temizlenir")
+	_check(FeralinRules.without_attribution("{\"event_name\":\"deep_link_opened\",\"properties\":{\"consent_followup\":true}}", {}) == null, "izin geri çekme: follow-up atılır")
+	_check(FeralinRules.without_attribution("{\"event_name\":\"app_first_open\",\"schema_version\":1}", {"advertising": false}).contains("\"schema_version\":1}"), "izin geri çekme: tam sayı tam sayı kalır")
+	var gq := FeralinRules.parse_attribution_query("gclid=&gclid=ikinci_deger&wbraid=WB-1.2_3~&gbraid=" + "b".repeat(513), true)
+	_check(gq["google_click_ids"] == {"wbraid": "WB-1.2_3~"}, "google: ilk değer geçerli, boş ve uzun değer düşer")
+	_check(FeralinRules.parse_attribution_query("gclid=gizli_1234")["google_click_ids"].is_empty() and FeralinRules.attribution_is_empty(FeralinRules.parse_attribution_query("gclid=gizli_1234")), "google: varsayılan ayrıştırıcı okumaz")
+	_check(FeralinRules.parse_deep_link("https://a.example/x?gclid=gizli_1234")["params"]["google_click_ids"].is_empty(), "google: derin bağlantı adresinden okunmaz")
 	# Derin bağlantı
 	var link_core := _make(null)
 	link_core.handle_deep_link("myapp://open?fr_click=x")
@@ -401,3 +462,127 @@ func _test_bind_install() -> void:
 	_check(result["status"] == "skipped_no_consent", "ATT reddi reklam kanıtını kapatır")
 	for line in _warnings:
 		_check(not line.contains("TOKEN123"), "günlükte token yok")
+
+
+# ---------------------------------------------------------------- push
+
+func _props_of(core: FeralinCore, index: int) -> Dictionary:
+	return JSON.parse_string(core._queue[index]["json"]).get("properties", {})
+
+
+func _test_push() -> void:
+	var core := _make()
+	var token := "fGcm-Token_123:APA91bExample.Example="
+	_check(core.set_push_token(token).is_empty(), "push: izin yokken belirteç gitmez")
+	core.set_consent({"analytics": true})
+	for bad in ["", "kisa", "a".repeat(4097), "bosluk var bosluk var bosluk", "a".repeat(30) + "é", "a".repeat(30) + "\nb"]:
+		_check(core.set_push_token(bad).is_empty(), "push: biçimi bozuk belirteç gitmez")
+	_check(not core.set_push_token(" " + token + " ").is_empty(), "push: izin gelince aynı belirteç gider")
+	_check(core.set_push_token(token).is_empty(), "push: aynı belirteç ikinci kez gitmez")
+	_check(not core.set_push_token("ab".repeat(32)).is_empty(), "push: APNs belirteci")
+	_check(core.queued() == 2 and _props_of(core, 0) == {"push_token": token}, "push: belirteç alanı")
+	_check(FeralinRules.is_uninstall_check({"fr_uninstall_check": "1"}) and not FeralinRules.is_uninstall_check({"fr_uninstall_check": 1}), "push: kaldırma ölçümü bildirimi")
+	_check(core.track_push_open({"fr_uninstall_check": "1", "utm_campaign": "x"}).is_empty(), "push: kaldırma ölçümü bildirimi açılış değildir")
+	core.track_push_open({"utm_campaign": " bahar ", "fr_push_id": "p1", "title": "Merhaba", "utm_source": "a".repeat(129), "utm_term": 5, "utm_content": "a" + char(7) + "b"})
+	_check(_props_of(core, 2) == {"utm_campaign": "bahar", "push_id": "p1", "utm_medium": "push"}, "push: yalnız kapalı liste taşınır")
+	core.track_push_open({})
+	_check(_props_of(core, 3) == {"utm_medium": "push"}, "push: kampanyasız açılış")
+	for line in _warnings:
+		_check(not line.contains("APA91b"), "push: günlükte belirteç yok")
+
+
+# ---------------------------------------------------------------- e-posta/telefon özeti
+
+func _vectors_file() -> Dictionary:
+	# Ortak dosya Web SDK'nın test dizinindedir (depo kökü: sdks/godot/../..).
+	var path := ProjectSettings.globalize_path("res://").path_join("../../packages/sdk-web/test/user-data-vectors.json").simplify_path()
+	var text := FileAccess.get_file_as_string(path)
+	var parsed: Variant = JSON.parse_string(text) if not text.is_empty() else null
+	return parsed if parsed is Dictionary else {}
+
+
+func _test_user_data() -> void:
+	const FeralinUserData := preload("res://addons/feralin/feralin_user_data.gd")
+	var vectors := _vectors_file()
+	_check(not vectors.is_empty(), "özet: ortak vektör dosyası okundu")
+	for row in vectors.get("digests", []):
+		_check(FeralinCrypto.sha256_hex(row["text"]) == row["sha256"], "özet: SHA-256 vektörü")
+	for row in vectors.get("emails", []):
+		var email: String = row["em"] if row["em"] != null else ""
+		_check(FeralinUserData.normalize_email(row["input"]) == email, "özet: e-posta " + str(row["input"]).c_escape())
+		var expected := {} if email.is_empty() else {"em": FeralinCrypto.sha256_hex(email)}
+		if row["em_google"] != null:
+			expected["em_google"] = FeralinCrypto.sha256_hex(row["em_google"])
+		_check(FeralinUserData.hash_user_data({"email": row["input"]}) == expected, "özet: e-posta özeti " + str(row["input"]).c_escape())
+	for row in vectors.get("phones", []):
+		var phone: String = row["ph"] if row["ph"] != null else ""
+		_check(FeralinUserData.normalize_phone(row["input"]) == phone, "özet: telefon " + str(row["input"]).c_escape())
+		var expected := {} if phone.is_empty() else {"ph": FeralinCrypto.sha256_hex(phone), "ph_digits": FeralinCrypto.sha256_hex(phone.substr(1))}
+		_check(FeralinUserData.hash_user_data({"phone": row["input"]}) == expected, "özet: telefon özeti " + str(row["input"]).c_escape())
+
+	var ads := {"analytics": true, "advertising": true}
+	var core := _make()
+	core.set_consent(ads)
+	core.identify("uye-1", {"email": "Ayse@Example.com", "phone": "+90 555 111 22 33"})
+	var tracked := core.track("sign_up", {"plan": "pro", "fr_user_data": {"em": "duz@example.com"}})
+	_check(tracked["properties"] == {"plan": "pro"}, "özet: dönüş değerinde özet yok")
+	core.track("fr_flag_exposure", {"flag_key": "x"})
+	core.track("other", {}, {"user_id": "baska-uye"})
+	_check(_props_of(core, 0)["fr_user_data"] == {"em": FeralinCrypto.sha256_hex("ayse@example.com"), "ph": FeralinCrypto.sha256_hex("+905551112233"), "ph_digits": FeralinCrypto.sha256_hex("905551112233")}, "özet: olaya eklenir")
+	_check(not _props_of(core, 1).has("fr_user_data") and not _props_of(core, 2).has("fr_user_data"), "özet: sistem olayına ve başka kullanıcıya eklenmez")
+	var body: String = core.next_request()["body"].get_string_from_utf8()
+	for secret in ["ayse@", "Ayse@", "555 111", "5551112233", "duz@example.com"]:
+		_check(not body.contains(secret), "özet: düz değer gövdede yok")
+
+	# Geri çekilen izin: gönderimi bekleyen batch ve kuyruktan silinir, izin geri gelince kendiliğinden eklenmez.
+	core.track("queued", {"n": 3})
+	core.set_consent({"analytics": true})
+	core.set_consent(ads)
+	core.track("after")
+	body = core.next_request()["body"].get_string_from_utf8()
+	_check(not body.contains("fr_user_data") and body.contains("\"plan\":\"pro\""), "özet: bekleyen batch'ten silinir")
+	for item in core._queue:
+		_check(not String(item["json"]).contains("fr_user_data"), "özet: kuyruktan silinir")
+	_check(String(core._queue[0]["json"]).contains("\"n\":3"), "özet: öteki özellikler aynı kalır")
+
+	var no_ads := _make()
+	no_ads.set_consent({"analytics": true})
+	no_ads.identify("uye-2", {"email": "veli@example.com"})
+	no_ads.set_consent(ads)
+	no_ads.track("a")
+	no_ads.identify("uye-2", {"email": "veli@example.com"})
+	no_ads.track("b")
+	no_ads.identify("uye-2")
+	no_ads.track("c")
+	no_ads.identify("uye-3")
+	no_ads.track("d")
+	no_ads.identify("uye-3", {"email": "veli@example.com"})
+	no_ads.identify("uye-3", {"email": "gecersiz"})
+	no_ads.track("e")
+	var have: Array = []
+	for i in range(5):
+		have.append(_props_of(no_ads, i).has("fr_user_data"))
+	_check(have == [false, true, true, false, false], "özet: izinsiz üretilmez, kullanıcı değişince ve geçersiz değerde silinir")
+	no_ads.identify("uye-3", {"email": "veli@example.com"})
+	no_ads.reset()
+	no_ads.track("f")
+	_check(not _props_of(no_ads, 0).has("fr_user_data"), "özet: reset siler")
+
+	var child := _make(null, {"child_directed": true})
+	child.set_consent({"analytics": true, "advertising": true, "personalization": true})
+	child.identify("uye-4", {"email": "cocuk@example.com"})
+	child.track("a", {"fr_click": "c1"})
+	_check(child.get_consent()["advertising"] == false and child.get_consent()["personalization"] == false, "çocuk kipi: izin kapalı")
+	_check(_props_of(child, 0).is_empty(), "çocuk kipi: özet ve fr_click yok")
+
+	var att := _make()
+	var status := [3]
+	att.tracking_status = func() -> int: return status[0]
+	att.set_consent(ads)
+	att.identify("uye-5", {"email": "att@example.com"})
+	att.track("a")
+	status[0] = 2
+	body = att.next_request()["body"].get_string_from_utf8()
+	_check(not body.contains("fr_user_data"), "özet: ATT reddinden sonra gönderilmez")
+	for line in _warnings:
+		_check(not line.contains("@example.com"), "özet: günlükte düz değer yok")

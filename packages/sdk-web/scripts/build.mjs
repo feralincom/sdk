@@ -35,6 +35,12 @@ for (const [name, globalName, footer, budget] of [
   ["vitals", "feralinVitals", "window.feralinVitals=feralinVitals;", 2 * 1024],
   // Smart Script (madde 15): açılış sayfasındaki mağaza bağlantılarını kısa linke çevirir; ölçüm SDK'sı olmadan çalışır.
   ["smart", "feralinSmart", "window.feralinSmart={apply:feralinSmart.applySmartScript};", 2 * 1024],
+  // E-posta/telefon özeti (0239) ve isteğe bağlı reklam pikseli (Meta, TikTok): çekirdek bütçesine girmez, yalnız isteyen sayfa yükler.
+  ["userdata", "feralinUserData", "window.feralinUserData=feralinUserData;", 1024],
+  ["pixels", "feralinPixels", "window.feralinPixels=feralinPixels;", 3 * 1024],
+  // Site pikselleri (3 Aralık 2026): yalnız piksel tanımlamış projede iner. `autoload` sunulan snippet'in sonuna eklenir (copy-sdk.mjs).
+  ["tags", "feralinTags", "window.feralinTags=feralinTags;", 8 * 1024],
+  ["autoload", "feralinAutoload", "", 2 * 1024],
 ]) {
   const mod = { entryPoints: [join(root, `src/${name}.ts`)], bundle: true, sourcemap: true, target: ["es2020"], legalComments: "none" };
   await build({ ...mod, format: "esm", outfile: join(root, `dist/feralin-${name}.mjs`) });
